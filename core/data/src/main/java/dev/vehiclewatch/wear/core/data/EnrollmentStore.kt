@@ -1,27 +1,31 @@
 package dev.vehiclewatch.wear.core.data
 
-/** Persists enrollment metadata. Private key material never enters this store. */
+/** Non-secret enrollment metadata persisted on the watch. Private keys never enter this store. */
+data class EnrollmentMetadata(
+    val gatewayBaseUrl: String,
+    val deviceId: String,
+    val vehicleAlias: String,
+    val enrolledAt: String,
+)
+
 interface EnrollmentStore {
-    suspend fun deviceId(): String?
-    suspend fun gatewayBaseUrl(): String?
-    suspend fun saveEnrollment(deviceId: String, gatewayBaseUrl: String)
+    suspend fun read(): EnrollmentMetadata?
+    suspend fun deviceId(): String? = read()?.deviceId
+    suspend fun gatewayBaseUrl(): String? = read()?.gatewayBaseUrl
+    suspend fun saveEnrollment(metadata: EnrollmentMetadata)
     suspend fun clear()
 }
 
 class InMemoryEnrollmentStore : EnrollmentStore {
-    private var storedDeviceId: String? = null
-    private var storedBaseUrl: String? = null
+    private var stored: EnrollmentMetadata? = null
 
-    override suspend fun deviceId(): String? = storedDeviceId
-    override suspend fun gatewayBaseUrl(): String? = storedBaseUrl
+    override suspend fun read(): EnrollmentMetadata? = stored
 
-    override suspend fun saveEnrollment(deviceId: String, gatewayBaseUrl: String) {
-        storedDeviceId = deviceId
-        storedBaseUrl = gatewayBaseUrl
+    override suspend fun saveEnrollment(metadata: EnrollmentMetadata) {
+        stored = metadata
     }
 
     override suspend fun clear() {
-        storedDeviceId = null
-        storedBaseUrl = null
+        stored = null
     }
 }
