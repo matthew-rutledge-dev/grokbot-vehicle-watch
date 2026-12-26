@@ -1,0 +1,98 @@
+import java.util.Properties
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+fun loadGatewayBaseUrl(): String {
+    val override = rootProject.file("config/gateway.properties")
+    val example = rootProject.file("config/gateway.example.properties")
+    val props = Properties()
+    val source = if (override.exists()) override else example
+    source.inputStream().use { props.load(it) }
+    return props.getProperty("gatewayBaseUrl")?.trim().orEmpty()
+        .ifEmpty { "https://watch-gateway.example.com" }
+}
+
+android {
+    namespace = "dev.vehiclewatch.wear"
+    compileSdk {
+        version = release(libs.versions.compileSdk.get().toInt()) {
+            minorApiLevel = libs.versions.compileSdkMinor.get().toInt()
+        }
+    }
+
+    defaultConfig {
+        applicationId = "dev.vehiclewatch.wear"
+        minSdk = libs.versions.minSdk.get().toInt()
+        targetSdk = libs.versions.targetSdk.get().toInt()
+        versionCode = 1
+        versionName = "0.1.0"
+        buildConfigField(
+            "String",
+            "DEFAULT_GATEWAY_BASE_URL",
+            "\"${loadGatewayBaseUrl()}\"",
+        )
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+dependencies {
+    implementation(project(":core:model"))
+    implementation(project(":core:crypto"))
+    implementation(project(":core:network"))
+    implementation(project(":core:proximity"))
+    implementation(project(":core:data"))
+    implementation(project(":feature:enrollment"))
+    implementation(project(":feature:dashboard"))
+    implementation(project(":feature:voice"))
+    implementation(project(":feature:settings"))
+
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.wear)
+
+    val composeBom = platform(libs.androidx.compose.bom)
+    implementation(composeBom)
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    implementation(libs.androidx.wear.compose.foundation)
+    implementation(libs.androidx.wear.compose.material3)
+    debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation(libs.androidx.wear.compose.ui.tooling)
+
+    testImplementation(libs.junit)
+}
