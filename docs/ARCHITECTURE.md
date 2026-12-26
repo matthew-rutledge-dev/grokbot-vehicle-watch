@@ -160,11 +160,10 @@ Conventions:
 PR sequence:
 
 1. `feat/scaffold`: Gradle project, modules, CI, placeholder config, README/docs skeleton.
-2. `feat/crypto-signing`: Keystore key + canonical signing + test vectors.
-3. `feat/network-enrollment`: gateway client, enrollment flow, error mapping.
-4. `feat/dashboard-guards`: context-aware UI, hold-to-confirm / two-tap.
-5. `feat/proximity`: BLE detection + fallback.
-6. `feat/voice`: tap-to-speak + TTS.
+2. `feat/crypto-network`: Keystore key, canonical signing, gateway client, watch-local storage.
+3. `feat/dashboard-guards`: context-aware UI, hold-to-confirm / two-tap.
+4. `feat/proximity`: BLE detection + fallback.
+5. `feat/voice`: tap-to-speak + TTS.
 
 ---
 

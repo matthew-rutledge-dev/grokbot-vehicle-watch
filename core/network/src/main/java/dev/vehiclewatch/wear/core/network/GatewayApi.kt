@@ -8,22 +8,10 @@ import dev.vehiclewatch.wear.core.model.EnrollResponse
 import dev.vehiclewatch.wear.core.model.HealthResponse
 import dev.vehiclewatch.wear.core.model.StatusResponse
 
-/** Thin HTTPS client for the v1 Fleet gateway. Wired in the network-enrollment PR. */
+/** Thin HTTPS client for the v1 Fleet gateway. */
 interface GatewayApi {
-    suspend fun health(): HealthResponse
-    suspend fun enroll(request: EnrollRequest): EnrollResponse
-    suspend fun status(): StatusResponse
-    suspend fun command(action: CommandAction, request: CommandRequest): CommandResponse
-}
-
-class UnimplementedGatewayApi : GatewayApi {
-    override suspend fun health(): HealthResponse = unsupported()
-    override suspend fun enroll(request: EnrollRequest): EnrollResponse = unsupported()
-    override suspend fun status(): StatusResponse = unsupported()
-    override suspend fun command(action: CommandAction, request: CommandRequest): CommandResponse =
-        unsupported()
-
-    private fun unsupported(): Nothing {
-        throw UnsupportedOperationException("Gateway HTTP client is not implemented in the scaffold.")
-    }
+    suspend fun health(): GatewayResult<HealthResponse>
+    suspend fun enroll(request: EnrollRequest): GatewayResult<EnrollResponse>
+    suspend fun status(): GatewayResult<StatusResponse>
+    suspend fun command(action: CommandAction, request: CommandRequest): GatewayResult<CommandResponse>
 }

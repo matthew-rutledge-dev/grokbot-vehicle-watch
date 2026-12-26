@@ -70,10 +70,10 @@ See `local.properties.example` and `config/gateway.example.properties`.
 |---|---|---|
 | `app` | `dev.vehiclewatch.wear` | Wear OS launcher, `VehicleWatch` entry screen, manifest, `BuildConfig` |
 | `core:model` | `dev.vehiclewatch.wear.core.model` | v1 gateway DTOs, command allowlist, error codes, proximity state |
-| `core:crypto` | `dev.vehiclewatch.wear.core.crypto` | Canonical request helpers and Keystore/signing interfaces |
-| `core:network` | `dev.vehiclewatch.wear.core.network` | Gateway API interface and client config |
+| `core:crypto` | `dev.vehiclewatch.wear.core.crypto` | Android Keystore ECDSA P-256 key, canonical request signing |
+| `core:network` | `dev.vehiclewatch.wear.core.network` | Signed HTTPS gateway client, error mapping, clock offset |
 | `core:proximity` | `dev.vehiclewatch.wear.core.proximity` | BLE/GPS proximity monitor interface |
-| `core:data` | `dev.vehiclewatch.wear.core.data` | Enrollment and cached-status stores |
+| `core:data` | `dev.vehiclewatch.wear.core.data` | Watch-local enrollment, cached status, and parking stores |
 | `feature:enrollment` | `dev.vehiclewatch.wear.feature.enrollment` | Pairing UI scaffold |
 | `feature:dashboard` | `dev.vehiclewatch.wear.feature.dashboard` | Home, status, and command UI scaffold |
 | `feature:voice` | `dev.vehiclewatch.wear.feature.voice` | Tap-to-speak scaffold |
@@ -83,12 +83,11 @@ Application ID and namespace: `dev.vehiclewatch.wear`. `minSdk` 30. `compileSdk`
 
 ## PR roadmap
 
-1. `feat/scaffold` — Gradle modules, CI, placeholder config, docs (this PR)
-2. `feat/crypto-signing` — Keystore key, canonical signing, test vectors
-3. `feat/network-enrollment` — gateway client, enrollment flow, error mapping
-4. `feat/dashboard-guards` — context-aware UI, hold-to-confirm / two-tap
-5. `feat/proximity` — BLE detection and GPS fallback
-6. `feat/voice` — tap-to-speak and spoken confirmations
+1. `feat/scaffold` — Gradle modules, CI, placeholder config, docs
+2. `feat/crypto-network` — Keystore signing, HTTPS gateway client, watch-local storage
+3. `feat/dashboard-guards` — context-aware UI, hold-to-confirm / two-tap
+4. `feat/proximity` — BLE detection and GPS fallback
+5. `feat/voice` — tap-to-speak and spoken confirmations
 
 ## License
 

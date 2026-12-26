@@ -1,6 +1,9 @@
 package dev.vehiclewatch.wear.core.crypto
 
-/** Non-exportable ECDSA P-256 key held only in Android Keystore. */
+/**
+ * Compatibility facade over [WatchKeyManager] for callers that only need
+ * enrollment public-key export.
+ */
 interface WatchKeyStore {
     val alias: String
         get() = DEFAULT_ALIAS
@@ -9,14 +12,17 @@ interface WatchKeyStore {
     fun publicKeySpkiBase64(): String
 
     companion object {
-        const val DEFAULT_ALIAS = "vehicle_watch_signing_key_v1"
+        const val DEFAULT_ALIAS = WatchKeyManager.DEFAULT_ALIAS
     }
 }
 
-class UnimplementedWatchKeyStore : WatchKeyStore {
-    override fun hasKey(): Boolean = false
+class WatchKeyStoreAdapter(
+    private val keyManager: WatchKeyManager,
+) : WatchKeyStore {
+    override val alias: String
+        get() = keyManager.alias
 
-    override fun publicKeySpkiBase64(): String {
-        throw UnsupportedOperationException("Android Keystore key generation is not implemented in the scaffold.")
-    }
+    override fun hasKey(): Boolean = keyManager.hasKey()
+
+    override fun publicKeySpkiBase64(): String = keyManager.publicKeySpkiB64()
 }
