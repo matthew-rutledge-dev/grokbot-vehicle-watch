@@ -1,0 +1,109 @@
+package dev.vehiclewatch.wear.core.model
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GatewayContractTest {
+    @Test
+    fun enrollRequestUsesContractFieldNames() {
+        val json = GatewayJson.encodeToString(
+            EnrollRequest.serializer(),
+            EnrollRequest(
+                pairingCode = "ABCD-EFGH",
+                deviceLabel = "My Watch",
+                publicKeySpkiB64 = "c3BraQ==",
+            ),
+        )
+        assertTrue(json.contains("\"pairing_code\":\"ABCD-EFGH\""))
+        assertTrue(json.contains("\"device_label\":\"My Watch\""))
+        assertTrue(json.contains("\"public_key_spki_b64\":\"c3BraQ==\""))
+    }
+
+    @Test
+    fun enrollResponseRoundTrip() {
+        val payload = """
+            {"ok":true,"device_id":"dev_a1b2c3d4e5f60718","vehicle_alias":"default","server_time":"2026-12-26T17:50:00Z"}
+        """.trimIndent()
+        val decoded = GatewayJson.decodeFromString(EnrollResponse.serializer(), payload)
+        assertEquals("dev_a1b2c3d4e5f60718", decoded.deviceId)
+        assertEquals("default", decoded.vehicleAlias)
+        assertEquals("2026-12-26T17:50:00Z", decoded.serverTime)
+    }
+
+    @Test
+    fun statusResponseMatchesCachedPayload() {
+        val payload = """
+            {
+              "ok": true, "asleep": false, "updated_at": "2026-12-26T17:48:12Z", "stale_seconds": 108,
+              "battery_pct": 78, "range_mi": 238, "charging_state": "Disconnected", "locked": true,
+              "climate_on": false, "inside_temp_c": 14.2, "outside_temp_c": 6.0, "defrost_on": false,
+              "sentry_on": true, "trunk_open": false, "frunk_open": false
+            }
+        """.trimIndent()
+        val decoded = GatewayJson.decodeFromString(StatusResponse.serializer(), payload)
+        assertEquals(78, decoded.batteryPct)
+        assertEquals(238, decoded.rangeMi)
+        assertEquals(14.2, decoded.insideTempC, 0.0)
+        assertTrue(decoded.locked)
+        assertTrue(decoded.sentryOn)
+    }
+
+    @Test
+    fun commandAllowlistIsExactV1Set() {
+        assertEquals(
+            setOf(
+                "climate_on",
+                "climate_off",
+                "defrost_on",
+                "defrost_off",
+                "lock",
+                "unlock",
+                "trunk_toggle",
+            ),
+            CommandAction.ALLOWLIST,
+        )
+        assertEquals(CommandAction.TRUNK_TOGGLE, CommandAction.fromPathSegment("trunk_toggle"))
+        assertNull(CommandAction.fromPathSegment("frunk_toggle"))
+    }
+
+    @Test
+    fun commandRequestOmitsNullTemp() {
+        val json = GatewayJson.encodeToString(
+            CommandRequest.serializer(),
+            CommandRequest(idempotencyKey = "11111111-1111-4111-8111-111111111111"),
+        )
+        assertTrue(json.contains("\"allow_wake\":true"))
+        assertTrue(json.contains("\"idempotency_key\":\"11111111-1111-4111-8111-111111111111\""))
+        assertTrue(!json.contains("temp_c"))
+    }
+
+    @Test
+    fun gatewayErrorCodesMatchContract() {
+        val payload = """
+            {"ok":false,"error":"device_revoked","message":"Device revoked","request_id":"req_example"}
+        """.trimIndent()
+        val decoded = GatewayJson.decodeFromString(GatewayErrorResponse.serializer(), payload)
+        assertEquals(GatewayErrorCode.DEVICE_REVOKED, GatewayErrorCode.fromWireValue(decoded.error))
+        assertEquals(
+            setOf(
+                "invalid_signature",
+                "timestamp_skew",
+                "replay_detected",
+                "device_revoked",
+                "command_not_allowed",
+                "rate_limited",
+                "vehicle_asleep",
+                "upstream_error",
+            ),
+            GatewayErrorCode.entries.map { it.wireValue }.toSet(),
+        )
+    }
+
+    @Test
+    fun proximityUnknownIsDistinctFromAway() {
+        assertEquals(3, ProximityState.entries.size)
+        assertEquals(ProximityState.UNKNOWN, ProximityState.valueOf("UNKNOWN"))
+    }
+}
