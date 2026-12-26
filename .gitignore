@@ -1,0 +1,38 @@
+# Gradle
+.gradle/
+**/build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Local SDK and machine config
+local.properties
+config/gateway.properties
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+*.ipr
+*.iws
+.cxx/
+captures/
+.navigation/
+
+# Kotlin
+.kotlin/
+
+# Signing material — never commit keystores
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+
+# Secrets and environment overrides
+.env
+.env.*
+!.env.example
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
