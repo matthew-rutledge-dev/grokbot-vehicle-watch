@@ -1,0 +1,560 @@
+"""Contract tests for the local v1 mock gateway."""
+
+from __future__ import annotations
+
+import base64
+import json
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from server import (  # noqa: E402
+    EMPTY_BODY_SHA256_HEX,
+    GatewayHTTPServer,
+    b64url_encode,
+    body_sha256_hex,
+    build_server,
+    canonical_string,
+)
+
+PAIRING_CODE = "TEST-CODE"
+
+
+class FakeClock:
+    def __init__(self, start: float = 1_767_000_000.0) -> None:
+        self._now = start
+
+    def __call__(self) -> float:
+        return self._now
+
+    def advance(self, seconds: float) -> None:
+        self._now += seconds
+
+
+class WatchKey:
+    def __init__(self) -> None:
+        self.private_key = ec.generate_private_key(ec.SECP256R1())
+        spki = self.private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.DER,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        self.public_key_spki_b64 = base64.b64encode(spki).decode("ascii")
+
+    def sign(self, canonical: bytes) -> str:
+        der = self.private_key.sign(canonical, ec.ECDSA(hashes.SHA256()))
+        signature = b64url_encode(der)
+        assert "=" not in signature
+        assert "+" not in signature
+        assert "/" not in signature
+        return signature
+
+
+class GatewayClient:
+    def __init__(self, base_url: str, clock: FakeClock) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.clock = clock
+        self.device_id: str | None = None
+        self.key = WatchKey()
+        self._nonce_counter = 0
+
+    def next_nonce(self) -> str:
+        self._nonce_counter += 1
+        raw = self._nonce_counter.to_bytes(16, "big")
+        return b64url_encode(raw)
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        body: bytes | None = None,
+        headers: dict[str, str] | None = None,
+        sign: bool = False,
+        timestamp: int | None = None,
+        nonce: str | None = None,
+        signature: str | None = None,
+        device_id: str | None = None,
+    ) -> tuple[int, dict, dict[str, str]]:
+        payload = body if body is not None else b""
+        req_headers = {"Accept": "application/json"}
+        if payload:
+            req_headers["Content-Type"] = "application/json; charset=utf-8"
+        if headers:
+            req_headers.update(headers)
+        if sign:
+            ts = str(timestamp if timestamp is not None else int(self.clock()))
+            nonce_value = nonce if nonce is not None else self.next_nonce()
+            canonical = canonical_string(method, path, payload, ts, nonce_value).encode("utf-8")
+            req_headers["X-Watch-Device"] = device_id or self.device_id or ""
+            req_headers["X-Watch-Timestamp"] = ts
+            req_headers["X-Watch-Nonce"] = nonce_value
+            req_headers["X-Watch-Signature"] = signature or self.key.sign(canonical)
+        request = urllib.request.Request(
+            self.base_url + path,
+            data=payload if method != "GET" else None,
+            headers=req_headers,
+            method=method,
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                raw = response.read()
+                return response.status, json.loads(raw.decode("utf-8")), dict(response.headers)
+        except urllib.error.HTTPError as error:
+            raw = error.read()
+            parsed = json.loads(raw.decode("utf-8")) if raw else {}
+            return error.code, parsed, dict(error.headers)
+
+    def enroll(self, pairing_code: str = PAIRING_CODE, public_key: str | None = None) -> tuple[int, dict]:
+        body = json.dumps(
+            {
+                "pairing_code": pairing_code,
+                "device_label": "My Watch",
+                "public_key_spki_b64": public_key or self.key.public_key_spki_b64,
+            }
+        ).encode("utf-8")
+        status, payload, _ = self.request("POST", "/v1/enroll", body=body)
+        if status == 201:
+            self.device_id = payload["device_id"]
+        return status, payload
+
+
+@pytest.fixture
+def clock() -> FakeClock:
+    return FakeClock()
+
+
+@pytest.fixture
+def gateway(clock: FakeClock):
+    server: GatewayHTTPServer = build_server(
+        host="127.0.0.1",
+        port=0,
+        pairing_code=PAIRING_CODE,
+        clock=clock,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address[:2]
+    client = GatewayClient(f"http://{host}:{port}", clock)
+    try:
+        yield server, client, clock
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def enroll_ok(client: GatewayClient) -> str:
+    status, payload = client.enroll()
+    assert status == 201
+    assert payload["ok"] is True
+    assert payload["vehicle_alias"] == "My Vehicle"
+    assert payload["device_id"].startswith("dev_")
+    assert payload["server_time"].endswith("Z")
+    return payload["device_id"]
+
+
+def command_body(temp_c: float | None = None, allow_wake: bool = True, key: str | None = None) -> bytes:
+    payload = {
+        "allow_wake": allow_wake,
+        "idempotency_key": key or f"11111111-1111-4111-8111-{int(time.time() * 1000) % 10**12:012d}",
+    }
+    if temp_c is not None:
+        payload["temp_c"] = temp_c
+    return json.dumps(payload, separators=(",", ":")).encode("utf-8")
+
+
+def test_health_is_unauthenticated(gateway) -> None:
+    _, client, _ = gateway
+    status, payload, headers = client.request("GET", "/v1/health")
+    assert status == 200
+    assert payload == {"ok": True}
+    assert "Date" in headers
+
+
+def test_canonical_get_status_matches_kotlin_client() -> None:
+    canonical = canonical_string("get", "/v1/status", b"", "1767000000", "placeholder-nonce")
+    assert canonical.count("\n") == 4
+    assert not canonical.endswith("\n")
+    assert canonical == f"GET\n/v1/status\n{EMPTY_BODY_SHA256_HEX}\n1767000000\nplaceholder-nonce"
+    assert body_sha256_hex(b"") == EMPTY_BODY_SHA256_HEX
+
+
+def test_canonical_post_hashes_exact_raw_body() -> None:
+    body = b'{"allow_wake":true,"idempotency_key":"11111111-1111-4111-8111-111111111111"}'
+    canonical = canonical_string("post", "/v1/commands/climate_on", body, "1767000100", "post-nonce")
+    assert canonical == (
+        f"POST\n/v1/commands/climate_on\n{body_sha256_hex(body)}\n1767000100\npost-nonce"
+    )
+    assert body_sha256_hex(body) != EMPTY_BODY_SHA256_HEX
+
+
+def test_enroll_accepts_p256_spki_and_returns_contract_payload(gateway) -> None:
+    _, client, _ = gateway
+    status, payload = client.enroll()
+    assert status == 201
+    assert payload["ok"] is True
+    assert payload["vehicle_alias"] == "My Vehicle"
+    assert "device_id" in payload
+    assert "server_time" in payload
+
+
+def test_enroll_rejects_non_p256_public_key(gateway) -> None:
+    _, client, _ = gateway
+    status, payload = client.enroll(public_key=base64.b64encode(b"not-a-key").decode("ascii"))
+    assert status == 400
+    assert payload["ok"] is False
+
+
+def test_pairing_code_is_single_use(gateway) -> None:
+    _, client, _ = gateway
+    enroll_ok(client)
+    other = GatewayClient(client.base_url, client.clock)
+    status, payload = other.enroll()
+    assert status == 401
+    assert payload["ok"] is False
+
+
+def test_pairing_code_expires_after_ttl(gateway) -> None:
+    _, client, clock = gateway
+    clock.advance(301)
+    status, payload = client.enroll()
+    assert status == 401
+    assert payload["ok"] is False
+
+
+def test_pairing_code_locks_after_five_failures(gateway) -> None:
+    server, client, _ = gateway
+    for _ in range(5):
+        status, payload = client.enroll(pairing_code="WRONG-CODE")
+        assert status == 401
+        assert payload["ok"] is False
+    state_status, state, _ = client.request("GET", "/admin/state")
+    assert state_status == 200
+    assert state["pairing_active"] is False
+    assert state["pairing_failures"] == 5
+    status, payload = client.enroll(pairing_code=PAIRING_CODE)
+    assert status in {401, 429}
+    assert payload["ok"] is False
+    assert server.state.pairing is not None
+    assert server.state.pairing.consumed is True
+
+
+def test_signed_status_verifies_real_p256_signature(gateway) -> None:
+    _, client, _ = gateway
+    enroll_ok(client)
+    status, payload, _ = client.request("GET", "/v1/status", sign=True)
+    assert status == 200
+    assert payload["ok"] is True
+    assert payload["asleep"] is False
+    for field in (
+        "updated_at",
+        "stale_seconds",
+        "battery_pct",
+        "range_mi",
+        "charging_state",
+        "locked",
+        "climate_on",
+        "inside_temp_c",
+        "outside_temp_c",
+        "defrost_on",
+        "sentry_on",
+        "trunk_open",
+        "frunk_open",
+    ):
+        assert field in payload
+    assert payload["battery_pct"] == 78
+    assert payload["range_mi"] == 238
+
+
+def test_status_is_cached_and_does_not_wake(gateway) -> None:
+    _, client, _ = gateway
+    enroll_ok(client)
+    asleep_status, asleep_payload, _ = client.request(
+        "POST",
+        "/admin/asleep",
+        body=json.dumps({"asleep": True}).encode("utf-8"),
+    )
+    assert asleep_status == 200
+    assert asleep_payload["asleep"] is True
+    status, payload, _ = client.request("GET", "/v1/status", sign=True)
+    assert status == 200
+    assert payload["asleep"] is True
+    state_status, state, _ = client.request("GET", "/admin/state")
+    assert state_status == 200
+    assert state["asleep"] is True
+
+
+def test_bad_signature_is_rejected(gateway) -> None:
+    _, client, clock = gateway
+    enroll_ok(client)
+    nonce = client.next_nonce()
+    status, payload, _ = client.request(
+        "GET",
+        "/v1/status",
+        sign=True,
+        timestamp=int(clock()),
+        nonce=nonce,
+        signature=b64url_encode(b"not-a-valid-der-signature-bytes!!"),
+    )
+    assert status == 401
+    assert payload["error"] == "invalid_signature"
+
+
+def test_timestamp_skew_is_rejected(gateway) -> None:
+    _, client, clock = gateway
+    enroll_ok(client)
+    status, payload, headers = client.request(
+        "GET",
+        "/v1/status",
+        sign=True,
+        timestamp=int(clock()) - 120,
+    )
+    assert status == 401
+    assert payload["error"] == "timestamp_skew"
+    assert payload["server_time"].endswith("Z")
+    assert "Date" in headers
+
+
+def test_nonce_replay_is_rejected(gateway) -> None:
+    _, client, clock = gateway
+    enroll_ok(client)
+    nonce = client.next_nonce()
+    timestamp = int(clock())
+    first_status, first_payload, _ = client.request(
+        "GET",
+        "/v1/status",
+        sign=True,
+        timestamp=timestamp,
+        nonce=nonce,
+    )
+    assert first_status == 200
+    assert first_payload["ok"] is True
+    second_status, second_payload, _ = client.request(
+        "GET",
+        "/v1/status",
+        sign=True,
+        timestamp=timestamp,
+        nonce=nonce,
+    )
+    assert second_status == 401
+    assert second_payload["error"] == "replay_detected"
+
+
+def test_short_nonce_is_rejected(gateway) -> None:
+    _, client, clock = gateway
+    enroll_ok(client)
+    status, payload, _ = client.request(
+        "GET",
+        "/v1/status",
+        sign=True,
+        timestamp=int(clock()),
+        nonce="short",
+    )
+    assert status == 401
+    assert payload["error"] == "invalid_signature"
+
+
+def test_uuid_v4_nonce_is_accepted(gateway) -> None:
+    _, client, clock = gateway
+    enroll_ok(client)
+    status, payload, _ = client.request(
+        "GET",
+        "/v1/status",
+        sign=True,
+        timestamp=int(clock()),
+        nonce="11111111-1111-4111-8111-111111111111",
+    )
+    assert status == 200
+    assert payload["ok"] is True
+
+
+def test_revoked_device_cannot_call_signed_endpoints(gateway) -> None:
+    _, client, _ = gateway
+    device_id = enroll_ok(client)
+    revoke_status, revoke_payload, _ = client.request(
+        "POST",
+        "/admin/revoke",
+        body=json.dumps({"device_id": device_id}).encode("utf-8"),
+    )
+    assert revoke_status == 200
+    assert revoke_payload["revoked"] is True
+    status, payload, _ = client.request("GET", "/v1/status", sign=True)
+    assert status == 401
+    assert payload["error"] == "device_revoked"
+
+
+@pytest.mark.parametrize(
+    "action,assertion",
+    [
+        ("climate_on", lambda body: body["climate_on"] is True),
+        ("climate_off", lambda body: body["climate_on"] is False),
+        ("defrost_on", lambda body: body["defrost_on"] is True),
+        ("defrost_off", lambda body: body["defrost_on"] is False),
+        ("unlock", lambda body: body["locked"] is False),
+        ("lock", lambda body: body["locked"] is True),
+        ("trunk_toggle", lambda body: body["trunk_open"] is True),
+    ],
+)
+def test_allowlisted_commands_update_vehicle_state(gateway, action, assertion) -> None:
+    _, client, clock = gateway
+    enroll_ok(client)
+    if action in {"climate_off", "defrost_off", "lock"}:
+        setup = {"climate_off": "climate_on", "defrost_off": "defrost_on", "lock": "unlock"}[action]
+        setup_status, _, _ = client.request(
+            "POST",
+            f"/v1/commands/{setup}",
+            body=command_body(key=f"setup-{setup}-{action}"),
+            sign=True,
+        )
+        assert setup_status == 200
+        clock.advance(6)
+    status, payload, _ = client.request(
+        "POST",
+        f"/v1/commands/{action}",
+        body=command_body(temp_c=21.0 if action == "climate_on" else None, key=f"cmd-{action}"),
+        sign=True,
+    )
+    assert status == 200
+    assert payload["ok"] is True
+    assert payload["action"] == action
+    assert payload["request_id"].startswith("req_")
+    assert payload["woke_car"] is False
+    assert payload["executed_at"].endswith("Z")
+    status_code, vehicle, _ = client.request("GET", "/v1/status", sign=True)
+    assert status_code == 200
+    assert assertion(vehicle)
+
+
+def test_climate_on_clamps_temp_c(gateway) -> None:
+    _, client, _ = gateway
+    enroll_ok(client)
+    status, payload, _ = client.request(
+        "POST",
+        "/v1/commands/climate_on",
+        body=command_body(temp_c=40.0, key="clamp-hot"),
+        sign=True,
+    )
+    assert status == 200
+    assert payload["action"] == "climate_on"
+    _, vehicle, _ = client.request("GET", "/v1/status", sign=True)
+    assert vehicle["inside_temp_c"] == 28.0
+    assert vehicle["climate_on"] is True
+
+
+def test_climate_on_defaults_temp_c(gateway) -> None:
+    _, client, _ = gateway
+    enroll_ok(client)
+    status, _, _ = client.request(
+        "POST",
+        "/v1/commands/climate_on",
+        body=command_body(key="default-temp"),
+        sign=True,
+    )
+    assert status == 200
+    _, vehicle, _ = client.request("GET", "/v1/status", sign=True)
+    assert vehicle["inside_temp_c"] == 20.5
+
+
+def test_disallowed_command_returns_403(gateway) -> None:
+    _, client, _ = gateway
+    enroll_ok(client)
+    status, payload, _ = client.request(
+        "POST",
+        "/v1/commands/frunk_toggle",
+        body=command_body(key="nope"),
+        sign=True,
+    )
+    assert status == 403
+    assert payload["error"] == "command_not_allowed"
+
+
+def test_asleep_command_without_wake_returns_vehicle_asleep(gateway) -> None:
+    _, client, _ = gateway
+    enroll_ok(client)
+    client.request("POST", "/admin/asleep", body=json.dumps({"asleep": True}).encode("utf-8"))
+    status, payload, _ = client.request(
+        "POST",
+        "/v1/commands/unlock",
+        body=command_body(allow_wake=False, key="no-wake"),
+        sign=True,
+    )
+    assert status == 409
+    assert payload["error"] == "vehicle_asleep"
+
+
+def test_asleep_command_with_wake_sets_woke_car(gateway) -> None:
+    _, client, _ = gateway
+    enroll_ok(client)
+    client.request("POST", "/admin/asleep", body=json.dumps({"asleep": True}).encode("utf-8"))
+    status, payload, _ = client.request(
+        "POST",
+        "/v1/commands/climate_on",
+        body=command_body(allow_wake=True, key="wake-ok"),
+        sign=True,
+    )
+    assert status == 200
+    assert payload["woke_car"] is True
+    _, vehicle, _ = client.request("GET", "/v1/status", sign=True)
+    assert vehicle["asleep"] is False
+    assert vehicle["climate_on"] is True
+
+
+def test_idempotent_retry_returns_original_command_result(gateway) -> None:
+    _, client, clock = gateway
+    enroll_ok(client)
+    body = command_body(key="same-intent")
+    first_status, first_payload, _ = client.request(
+        "POST",
+        "/v1/commands/unlock",
+        body=body,
+        sign=True,
+    )
+    clock.advance(6)
+    second_status, second_payload, _ = client.request(
+        "POST",
+        "/v1/commands/unlock",
+        body=body,
+        sign=True,
+    )
+    assert first_status == 200
+    assert second_status == 200
+    assert second_payload["request_id"] == first_payload["request_id"]
+    _, vehicle, _ = client.request("GET", "/v1/status", sign=True)
+    assert vehicle["locked"] is False
+
+
+def test_admin_can_issue_fresh_pairing_code(gateway) -> None:
+    _, client, _ = gateway
+    enroll_ok(client)
+    status, payload, _ = client.request("POST", "/admin/pairing-code", body=b"{}")
+    assert status == 200
+    assert payload["ok"] is True
+    other = GatewayClient(client.base_url, client.clock)
+    enroll_status, enroll_payload = other.enroll(pairing_code=payload["pairing_code"])
+    assert enroll_status == 201
+    assert enroll_payload["ok"] is True
+
+
+def test_fresh_pairing_code_cli_flag_round_trip() -> None:
+    clock = FakeClock()
+    server = build_server(host="127.0.0.1", port=0, pairing_code="ABCD-EFGH", clock=clock)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.server_address[:2]
+        client = GatewayClient(f"http://{host}:{port}", clock)
+        status, payload = client.enroll(pairing_code="ABCD-EFGH")
+        assert status == 201
+        assert payload["vehicle_alias"] == "My Vehicle"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
