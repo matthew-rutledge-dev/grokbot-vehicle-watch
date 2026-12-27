@@ -39,6 +39,19 @@ class VoiceCommandParserTest {
     }
 
     @Test
+    fun acceptsStartClimateButRejectsOtherStartPhrases() {
+        assertEquals(VoiceParseResult.Command(CommandAction.CLIMATE_ON), VoiceCommandParser.parse("start climate"))
+        assertEquals(VoiceParseResult.Command(CommandAction.CLIMATE_ON), VoiceCommandParser.parse("Start climate!"))
+        assertEquals(VoiceParseResult.Command(CommandAction.CLIMATE_ON), VoiceCommandParser.parse("start preheat"))
+        assertEquals(VoiceParseResult.Command(CommandAction.DEFROST_ON), VoiceCommandParser.parse("start defrost"))
+        assertTrue(VoiceCommandParser.parse("start car") is VoiceParseResult.Rejected)
+        assertTrue(VoiceCommandParser.parse("start engine") is VoiceParseResult.Rejected)
+        assertTrue(VoiceCommandParser.parse("start driving") is VoiceParseResult.Rejected)
+        assertTrue(VoiceCommandParser.parse("start") is VoiceParseResult.Rejected)
+        assertTrue(VoiceCommandParser.parse("start climate start car") is VoiceParseResult.Rejected)
+    }
+
+    @Test
     fun normalizesPunctuationAndCase() {
         assertEquals(VoiceParseResult.Command(CommandAction.LOCK), VoiceCommandParser.parse("LOCK!"))
         assertEquals(VoiceParseResult.Command(CommandAction.UNLOCK), VoiceCommandParser.parse("Please unlock."))

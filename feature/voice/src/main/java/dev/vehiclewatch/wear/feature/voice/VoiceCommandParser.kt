@@ -19,7 +19,6 @@ object VoiceCommandParser {
         "honk",
         "horn",
         "flash",
-        "start",
         "drive",
         "summon",
         "window",
@@ -31,12 +30,22 @@ object VoiceCommandParser {
         "boombox",
     )
 
+    /**
+     * Phrases where the word "start" is part of an allowlisted climate action.
+     * Any other use of "start" (bare "start", "start car", "start engine", ...) stays rejected.
+     */
+    private val ALLOWED_START_PHRASES = listOf(
+        "start climate",
+        "start preheat",
+        "start defrost",
+    )
+
     fun parse(raw: String): VoiceParseResult {
         val text = normalize(raw)
         if (text.isBlank()) {
             return VoiceParseResult.Rejected("Sorry, I didn't catch that.")
         }
-        if (DISALLOWED.any { containsPhrase(text, it) }) {
+        if (DISALLOWED.any { containsPhrase(text, it) } || hasDisallowedStart(text)) {
             return VoiceParseResult.Rejected("That command is not supported.")
         }
 
@@ -89,6 +98,19 @@ object VoiceCommandParser {
             .replace("[^a-z0-9\\s]".toRegex(), " ")
             .replace("\\s+".toRegex(), " ")
             .trim()
+
+    /**
+     * True when the utterance uses "start" outside an allowed phrase such as "start climate".
+     * Allowed phrases are removed first, so "start climate start car" is still rejected.
+     */
+    private fun hasDisallowedStart(text: String): Boolean {
+        if (!containsPhrase(text, "start")) return false
+        var remainder = " $text "
+        for (phrase in ALLOWED_START_PHRASES) {
+            remainder = remainder.replace(" ${normalize(phrase)} ", " ")
+        }
+        return containsPhrase(remainder.trim(), "start")
+    }
 
     private fun containsAny(text: String, vararg phrases: String): Boolean =
         phrases.any { containsPhrase(text, it) }
