@@ -16,7 +16,7 @@ Target hardware: newest Google Pixel Watch with LTE (`minSdk` 30, `compileSdk` 3
 - **Zero Tesla secrets** on the watch or in the APK. Fleet OAuth tokens and virtual-key signing stay on the gateway host.
 - **One-time pairing code** enrollment; **non-exportable ECDSA P-256** key in Android Keystore, bound to Wear OS wrist-lock; every signed request covers `method + path + body + timestamp + nonce`; instant server-side revocation of a lost watch.
 - **v1 commands**: cached status (never wakes on glance), preheat/climate, defrost, trunk, lock/unlock.
-- **Proximity UI**: passive vehicle BLE advertisement detection (~15–30 ft, GPS fallback). Near car → **Lock/Unlock + Trunk**. Away → **Cached Status + Preheat/Climate + Defrost**.
+- **Proximity UI**: passive vehicle BLE advertisement detection (~15–30 ft, GPS fallback). Near car → **Lock/Unlock + Trunk**. Away → **Cached Status + Preheat/Climate + Defrost**. Fine location is requested on API 31+ as well so GPS fallback can meet the 25 m accuracy gate.
 - **Safety**: wrist-lock enforcement, hold-to-confirm / two-tap on high-risk actions, optional tap-to-speak voice commands and spoken audio confirmations. **No voiceprint auth** (Wear OS has no secure voice biometrics).
 
 ---

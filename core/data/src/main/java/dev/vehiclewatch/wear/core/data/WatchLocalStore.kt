@@ -3,6 +3,7 @@ package dev.vehiclewatch.wear.core.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -94,6 +95,39 @@ class DataStoreWatchLocalStore(
         )
     }
 
+    suspend fun clearUserParkingPin() {
+        dataStore.edit { prefs ->
+            prefs.remove(KEY_USER_PARKING_LAT)
+            prefs.remove(KEY_USER_PARKING_LON)
+            prefs.remove(KEY_USER_PARKING_RECORDED_AT)
+        }
+    }
+
+    suspend fun readPreferences(): WatchPreferenceSnapshot {
+        val prefs = dataStore.data.first()
+        return WatchPreferenceSnapshot(
+            confirmGuardMode = prefs[KEY_CONFIRM_GUARD_MODE]
+                ?.let { runCatching { ConfirmGuardMode.valueOf(it) }.getOrNull() }
+                ?: ConfirmGuardMode.HOLD_TO_CONFIRM,
+            ttsConfirmationsEnabled = prefs[KEY_TTS_CONFIRMATIONS] ?: true,
+            proximityOverride = prefs[KEY_PROXIMITY_OVERRIDE]
+                ?.let { runCatching { ProximityOverride.valueOf(it) }.getOrNull() }
+                ?: ProximityOverride.AUTO,
+        )
+    }
+
+    suspend fun writeConfirmGuardMode(mode: ConfirmGuardMode) {
+        dataStore.edit { prefs -> prefs[KEY_CONFIRM_GUARD_MODE] = mode.name }
+    }
+
+    suspend fun writeTtsConfirmationsEnabled(enabled: Boolean) {
+        dataStore.edit { prefs -> prefs[KEY_TTS_CONFIRMATIONS] = enabled }
+    }
+
+    suspend fun writeProximityOverride(override: ProximityOverride) {
+        dataStore.edit { prefs -> prefs[KEY_PROXIMITY_OVERRIDE] = override.name }
+    }
+
     /** Wipes enrollment, cached status, and parking fallback after revoke or unpair. */
     suspend fun clearEnrollment() {
         dataStore.edit { prefs ->
@@ -154,6 +188,9 @@ class DataStoreWatchLocalStore(
         private val KEY_USER_PARKING_LAT = doublePreferencesKey("user_parking_lat")
         private val KEY_USER_PARKING_LON = doublePreferencesKey("user_parking_lon")
         private val KEY_USER_PARKING_RECORDED_AT = longPreferencesKey("user_parking_recorded_at_epoch_ms")
+        private val KEY_CONFIRM_GUARD_MODE = stringPreferencesKey("confirm_guard_mode")
+        private val KEY_TTS_CONFIRMATIONS = booleanPreferencesKey("tts_confirmations_enabled")
+        private val KEY_PROXIMITY_OVERRIDE = stringPreferencesKey("proximity_override")
     }
 }
 
@@ -183,6 +220,19 @@ class WatchLocalRepository(
         }
     }
 
+    val preferences: WatchPreferences = object : WatchPreferences {
+        override suspend fun read(): WatchPreferenceSnapshot = store.readPreferences()
+        override suspend fun writeConfirmGuardMode(mode: ConfirmGuardMode) {
+            store.writeConfirmGuardMode(mode)
+        }
+        override suspend fun writeTtsConfirmationsEnabled(enabled: Boolean) {
+            store.writeTtsConfirmationsEnabled(enabled)
+        }
+        override suspend fun writeProximityOverride(override: ProximityOverride) {
+            store.writeProximityOverride(override)
+        }
+    }
+
     val parking: ParkingStore = object : ParkingStore {
         override suspend fun read(): ParkingFix? = store.readParking()
         override suspend fun write(fix: ParkingFix) {
@@ -191,6 +241,9 @@ class WatchLocalRepository(
         override suspend fun readUserPin(): ParkingFix? = store.readUserParkingPin()
         override suspend fun writeUserPin(fix: ParkingFix) {
             store.writeUserParkingPin(fix)
+        }
+        override suspend fun clearUserPin() {
+            store.clearUserParkingPin()
         }
         override suspend fun clear() {
             store.clearEnrollment()

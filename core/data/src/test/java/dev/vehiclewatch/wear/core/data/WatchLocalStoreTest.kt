@@ -67,6 +67,14 @@ class WatchLocalStoreTest {
         )
         assertEquals(ParkingSource.USER_PIN, repository.parking.readUserPin()?.source)
         assertEquals(ParkingSource.USER_PIN, repository.parking.readPreferredPin()?.source)
+
+        repository.preferences.writeConfirmGuardMode(ConfirmGuardMode.TWO_TAP)
+        repository.preferences.writeTtsConfirmationsEnabled(false)
+        repository.preferences.writeProximityOverride(ProximityOverride.NEAR)
+        val storedPrefs = repository.preferences.read()
+        assertEquals(ConfirmGuardMode.TWO_TAP, storedPrefs.confirmGuardMode)
+        assertEquals(false, storedPrefs.ttsConfirmationsEnabled)
+        assertEquals(ProximityOverride.NEAR, storedPrefs.proximityOverride)
     }
 
     @Test
