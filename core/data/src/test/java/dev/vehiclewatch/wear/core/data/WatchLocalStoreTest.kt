@@ -56,6 +56,17 @@ class WatchLocalStoreTest {
         assertEquals("default", enrollment?.vehicleAlias)
         assertEquals(78, repository.status.read()?.batteryPct)
         assertEquals(0.0, repository.parking.read()?.latitude)
+
+        repository.parking.writeUserPin(
+            ParkingFix(
+                latitude = 0.0,
+                longitude = 0.0,
+                recordedAtEpochMs = 1_767_000_000_100L,
+                source = ParkingSource.USER_PIN,
+            ),
+        )
+        assertEquals(ParkingSource.USER_PIN, repository.parking.readUserPin()?.source)
+        assertEquals(ParkingSource.USER_PIN, repository.parking.readPreferredPin()?.source)
     }
 
     @Test
@@ -72,12 +83,16 @@ class WatchLocalStoreTest {
         repository.parking.write(
             ParkingFix(latitude = 0.0, longitude = 0.0, recordedAtEpochMs = 1L),
         )
+        repository.parking.writeUserPin(
+            ParkingFix(latitude = 0.0, longitude = 0.0, recordedAtEpochMs = 2L),
+        )
 
         repository.clearEnrollment()
 
         assertNull(repository.enrollment.read())
         assertNull(repository.status.read())
         assertNull(repository.parking.read())
+        assertNull(repository.parking.readUserPin())
     }
 
     private fun sampleStatus() = StatusResponse(

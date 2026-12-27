@@ -72,7 +72,7 @@ See `local.properties.example` and `config/gateway.example.properties`.
 | `core:model` | `dev.vehiclewatch.wear.core.model` | v1 gateway DTOs, command allowlist, error codes, proximity state |
 | `core:crypto` | `dev.vehiclewatch.wear.core.crypto` | Android Keystore ECDSA P-256 key, canonical request signing |
 | `core:network` | `dev.vehiclewatch.wear.core.network` | Signed HTTPS gateway client, error mapping, clock offset |
-| `core:proximity` | `dev.vehiclewatch.wear.core.proximity` | BLE/GPS proximity monitor interface |
+| `core:proximity` | `dev.vehiclewatch.wear.core.proximity` | Passive Tesla BLE scanner, near/away engine, GPS fallback |
 | `core:data` | `dev.vehiclewatch.wear.core.data` | Watch-local enrollment, cached status, and parking stores |
 | `feature:enrollment` | `dev.vehiclewatch.wear.feature.enrollment` | Pairing UI scaffold |
 | `feature:dashboard` | `dev.vehiclewatch.wear.feature.dashboard` | Home, status, and command UI scaffold |
