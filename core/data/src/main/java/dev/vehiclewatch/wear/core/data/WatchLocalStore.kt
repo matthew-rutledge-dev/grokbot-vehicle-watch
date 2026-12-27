@@ -17,7 +17,8 @@ private val Context.vehicleWatchDataStore: DataStore<Preferences> by preferences
 )
 
 /**
- * Preferences DataStore for enrollment metadata, cached status, and last BLE parking fix.
+ * Preferences DataStore for enrollment metadata, cached status, last BLE parking fix,
+ * and an optional user-saved parking pin.
  * Tesla tokens, VINs, and private keys are never written here.
  */
 class DataStoreWatchLocalStore(
@@ -61,20 +62,36 @@ class DataStoreWatchLocalStore(
         }
     }
 
-    suspend fun readParking(): ParkingFix? {
-        val prefs = dataStore.data.first()
-        val lat = prefs[KEY_PARKING_LAT] ?: return null
-        val lon = prefs[KEY_PARKING_LON] ?: return null
-        val recordedAt = prefs[KEY_PARKING_RECORDED_AT] ?: return null
-        return ParkingFix(latitude = lat, longitude = lon, recordedAtEpochMs = recordedAt)
-    }
+    suspend fun readParking(): ParkingFix? = readParkingKeys(
+        latKey = KEY_PARKING_LAT,
+        lonKey = KEY_PARKING_LON,
+        recordedAtKey = KEY_PARKING_RECORDED_AT,
+        source = ParkingSource.BLE_LAST_SEEN,
+    )
 
     suspend fun writeParking(fix: ParkingFix) {
-        dataStore.edit { prefs ->
-            prefs[KEY_PARKING_LAT] = fix.latitude
-            prefs[KEY_PARKING_LON] = fix.longitude
-            prefs[KEY_PARKING_RECORDED_AT] = fix.recordedAtEpochMs
-        }
+        writeParkingKeys(
+            latKey = KEY_PARKING_LAT,
+            lonKey = KEY_PARKING_LON,
+            recordedAtKey = KEY_PARKING_RECORDED_AT,
+            fix = fix,
+        )
+    }
+
+    suspend fun readUserParkingPin(): ParkingFix? = readParkingKeys(
+        latKey = KEY_USER_PARKING_LAT,
+        lonKey = KEY_USER_PARKING_LON,
+        recordedAtKey = KEY_USER_PARKING_RECORDED_AT,
+        source = ParkingSource.USER_PIN,
+    )
+
+    suspend fun writeUserParkingPin(fix: ParkingFix) {
+        writeParkingKeys(
+            latKey = KEY_USER_PARKING_LAT,
+            lonKey = KEY_USER_PARKING_LON,
+            recordedAtKey = KEY_USER_PARKING_RECORDED_AT,
+            fix = fix,
+        )
     }
 
     /** Wipes enrollment, cached status, and parking fallback after revoke or unpair. */
@@ -88,6 +105,40 @@ class DataStoreWatchLocalStore(
             prefs.remove(KEY_PARKING_LAT)
             prefs.remove(KEY_PARKING_LON)
             prefs.remove(KEY_PARKING_RECORDED_AT)
+            prefs.remove(KEY_USER_PARKING_LAT)
+            prefs.remove(KEY_USER_PARKING_LON)
+            prefs.remove(KEY_USER_PARKING_RECORDED_AT)
+        }
+    }
+
+    private suspend fun readParkingKeys(
+        latKey: Preferences.Key<Double>,
+        lonKey: Preferences.Key<Double>,
+        recordedAtKey: Preferences.Key<Long>,
+        source: ParkingSource,
+    ): ParkingFix? {
+        val prefs = dataStore.data.first()
+        val lat = prefs[latKey] ?: return null
+        val lon = prefs[lonKey] ?: return null
+        val recordedAt = prefs[recordedAtKey] ?: return null
+        return ParkingFix(
+            latitude = lat,
+            longitude = lon,
+            recordedAtEpochMs = recordedAt,
+            source = source,
+        )
+    }
+
+    private suspend fun writeParkingKeys(
+        latKey: Preferences.Key<Double>,
+        lonKey: Preferences.Key<Double>,
+        recordedAtKey: Preferences.Key<Long>,
+        fix: ParkingFix,
+    ) {
+        dataStore.edit { prefs ->
+            prefs[latKey] = fix.latitude
+            prefs[lonKey] = fix.longitude
+            prefs[recordedAtKey] = fix.recordedAtEpochMs
         }
     }
 
@@ -100,6 +151,9 @@ class DataStoreWatchLocalStore(
         private val KEY_PARKING_LAT = doublePreferencesKey("parking_lat")
         private val KEY_PARKING_LON = doublePreferencesKey("parking_lon")
         private val KEY_PARKING_RECORDED_AT = longPreferencesKey("parking_recorded_at_epoch_ms")
+        private val KEY_USER_PARKING_LAT = doublePreferencesKey("user_parking_lat")
+        private val KEY_USER_PARKING_LON = doublePreferencesKey("user_parking_lon")
+        private val KEY_USER_PARKING_RECORDED_AT = longPreferencesKey("user_parking_recorded_at_epoch_ms")
     }
 }
 
@@ -133,6 +187,10 @@ class WatchLocalRepository(
         override suspend fun read(): ParkingFix? = store.readParking()
         override suspend fun write(fix: ParkingFix) {
             store.writeParking(fix)
+        }
+        override suspend fun readUserPin(): ParkingFix? = store.readUserParkingPin()
+        override suspend fun writeUserPin(fix: ParkingFix) {
+            store.writeUserParkingPin(fix)
         }
         override suspend fun clear() {
             store.clearEnrollment()
