@@ -33,10 +33,16 @@ kotlin {
 
 dependencies {
     implementation(project(":core:model"))
+    implementation(project(":core:crypto"))
     implementation(project(":core:data"))
+    implementation(project(":core:proximity"))
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.androidx.lifecycle.runtime.compose)
     val composeBom = platform(libs.androidx.compose.bom)
     implementation(composeBom)
+    implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.wear.compose.foundation)
     implementation(libs.androidx.wear.compose.material3)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
 }

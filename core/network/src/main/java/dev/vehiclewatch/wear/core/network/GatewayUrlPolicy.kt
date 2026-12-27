@@ -10,6 +10,9 @@ object GatewayUrlPolicy {
         return requireAllowed(parsed, allowLocalCleartextForTests)
     }
 
+    fun isAllowed(url: String, allowLocalCleartextForTests: Boolean = false): Boolean =
+        runCatching { requireAllowed(url, allowLocalCleartextForTests) }.isSuccess
+
     fun requireAllowed(url: HttpUrl, allowLocalCleartextForTests: Boolean): HttpUrl {
         if (url.isHttps) return url
         if (allowLocalCleartextForTests && isLocalTestHost(url.host)) return url

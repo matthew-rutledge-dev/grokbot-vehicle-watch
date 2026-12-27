@@ -24,6 +24,8 @@ interface ParkingStore {
 
     suspend fun writeUserPin(fix: ParkingFix)
 
+    suspend fun clearUserPin()
+
     /**
      * Preferred GPS-fallback pin: a user-saved pin wins over the last BLE-confirmed fix.
      */
@@ -46,6 +48,10 @@ class InMemoryParkingStore : ParkingStore {
 
     override suspend fun writeUserPin(fix: ParkingFix) {
         userPin = fix.copy(source = ParkingSource.USER_PIN)
+    }
+
+    override suspend fun clearUserPin() {
+        userPin = null
     }
 
     override suspend fun clear() {

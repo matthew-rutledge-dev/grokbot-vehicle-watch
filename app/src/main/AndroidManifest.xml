@@ -35,11 +35,10 @@
         android:usesPermissionFlags="neverForLocation"
         tools:targetApi="31" />
 
-    <!-- API 30 BLE scans require location; GPS fallback uses coarse location later. -->
-    <uses-permission
-        android:name="android.permission.ACCESS_FINE_LOCATION"
-        android:maxSdkVersion="30" />
+    <!-- Fine location is required on API 30 BLE scans and on API 31+ GPS fallback (<= 25 m). -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application
         android:allowBackup="false"
@@ -69,4 +68,10 @@
             </intent-filter>
         </activity>
     </application>
+
+    <queries>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+    </queries>
 </manifest>

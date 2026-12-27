@@ -74,10 +74,10 @@ See `local.properties.example` and `config/gateway.example.properties`.
 | `core:network` | `dev.vehiclewatch.wear.core.network` | Signed HTTPS gateway client, error mapping, clock offset |
 | `core:proximity` | `dev.vehiclewatch.wear.core.proximity` | Passive Tesla BLE scanner, near/away engine, GPS fallback |
 | `core:data` | `dev.vehiclewatch.wear.core.data` | Watch-local enrollment, cached status, and parking stores |
-| `feature:enrollment` | `dev.vehiclewatch.wear.feature.enrollment` | Pairing UI scaffold |
-| `feature:dashboard` | `dev.vehiclewatch.wear.feature.dashboard` | Home, status, and command UI scaffold |
-| `feature:voice` | `dev.vehiclewatch.wear.feature.voice` | Tap-to-speak scaffold |
-| `feature:settings` | `dev.vehiclewatch.wear.feature.settings` | Settings scaffold |
+| `feature:enrollment` | `dev.vehiclewatch.wear.feature.enrollment` | Wrist-lock gated pairing UI |
+| `feature:dashboard` | `dev.vehiclewatch.wear.feature.dashboard` | Context-aware home, cached status, guarded commands |
+| `feature:voice` | `dev.vehiclewatch.wear.feature.voice` | Optional tap-to-speak commands and spoken confirmations |
+| `feature:settings` | `dev.vehiclewatch.wear.feature.settings` | Proximity override, parked spot, guards, unenroll |
 
 Application ID and namespace: `dev.vehiclewatch.wear`. `minSdk` 30. `compileSdk` 37.2. `targetSdk` 37.
 
