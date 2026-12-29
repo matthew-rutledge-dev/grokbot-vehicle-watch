@@ -97,6 +97,7 @@ class VoiceViewModel(
 
     fun confirmPendingHold() {
         val pending = mutableState.value.pendingConfirmation ?: return
+        if (pending.finished || mutableState.value.inFlight) return
         twoTapTimeoutJob?.cancel()
         twoTapTimeoutJob = null
         VehicleWatchLog.info("guard_completed action=${pending.action.pathSegment} mode=hold source=voice")
@@ -105,12 +106,14 @@ class VoiceViewModel(
 
     fun onPendingHoldCancelled() {
         val pending = mutableState.value.pendingConfirmation ?: return
+        if (pending.finished || mutableState.value.inFlight) return
         VehicleWatchLog.info("guard_cancelled action=${pending.action.pathSegment} reason=released_early source=voice")
         mutableState.update { it.copy(banner = "Hold longer to confirm ${pending.label}.") }
     }
 
     fun confirmPendingTwoTap() {
         val pending = mutableState.value.pendingConfirmation ?: return
+        if (pending.finished || mutableState.value.inFlight) return
         if (!pending.twoTapArmed) {
             VehicleWatchLog.info("guard_armed action=${pending.action.pathSegment} mode=two_tap source=voice")
             mutableState.update {
@@ -208,7 +211,14 @@ class VoiceViewModel(
             mutableState.update { it.copy(banner = "Command already in progress.") }
             return
         }
-        mutableState.update { it.copy(inFlight = true, pendingConfirmation = null) }
+        // Stay on the confirmation overlay after the command (success or error); only Back leaves it.
+        val keepOverlay = mutableState.value.pendingConfirmation?.action == action
+        mutableState.update {
+            it.copy(
+                inFlight = true,
+                pendingConfirmation = if (keepOverlay) it.pendingConfirmation else null,
+            )
+        }
         scope.launch {
             when (val outcome = executor.execute(action)) {
                 is CommandOutcome.Success -> {
@@ -233,6 +243,16 @@ class VoiceViewModel(
                     it.copy(inFlight = false, banner = "Command already in progress.")
                 }
                 is CommandOutcome.StatusSuccess -> mutableState.update { it.copy(inFlight = false) }
+            }
+            if (keepOverlay) {
+                mutableState.update { current ->
+                    val pending = current.pendingConfirmation
+                    if (pending != null && pending.action == action) {
+                        current.copy(pendingConfirmation = pending.copy(finished = true))
+                    } else {
+                        current
+                    }
+                }
             }
         }
     }

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Launch theme: green splash with the launcher glyph, shown immediately while the app starts. -->
+    <style name="Theme.VehicleWatch.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.VehicleWatch</item>
+    </style>
+
+    <style name="Theme.VehicleWatch" parent="@android:style/Theme.DeviceDefault">
+        <item name="android:windowBackground">@color/splash_background</item>
+    </style>
+</resources>

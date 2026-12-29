@@ -35,6 +35,8 @@ data class PendingConfirmation(
     val action: CommandAction,
     val label: String,
     val twoTapArmed: Boolean = false,
+    /** True once the confirmed command has finished (success or error); the overlay stays until Back. */
+    val finished: Boolean = false,
 )
 
 data class DashboardUiState(
@@ -153,6 +155,7 @@ class DashboardViewModel(
 
     fun confirmPendingHold() {
         val pending = mutableState.value.pendingConfirmation ?: return
+        if (pending.finished || mutableState.value.inFlight) return
         twoTapTimeoutJob?.cancel()
         twoTapTimeoutJob = null
         VehicleWatchLog.info("guard_completed action=${pending.action.pathSegment} mode=hold")
@@ -161,6 +164,8 @@ class DashboardViewModel(
 
     fun onPendingHoldCancelled() {
         val pending = mutableState.value.pendingConfirmation ?: return
+        // Releasing the finger after the hold already confirmed must not overwrite the result.
+        if (pending.finished || mutableState.value.inFlight) return
         VehicleWatchLog.info("guard_cancelled action=${pending.action.pathSegment} reason=released_early")
         mutableState.update {
             it.copy(banner = "Hold longer to confirm ${pending.label}.")
@@ -169,6 +174,7 @@ class DashboardViewModel(
 
     fun confirmPendingTwoTap() {
         val pending = mutableState.value.pendingConfirmation ?: return
+        if (pending.finished || mutableState.value.inFlight) return
         if (!pending.twoTapArmed) {
             VehicleWatchLog.info("guard_armed action=${pending.action.pathSegment} mode=two_tap")
             mutableState.update {
@@ -254,7 +260,15 @@ class DashboardViewModel(
             mutableState.update { it.copy(banner = "Command already in progress.") }
             return
         }
-        mutableState.update { it.copy(inFlight = true, pendingConfirmation = null) }
+        // Keep the confirmation overlay (when there is one) on screen while the command runs and
+        // after it finishes, so the result is shown where the user confirmed. Only Back leaves it.
+        val keepOverlay = mutableState.value.pendingConfirmation?.action == action
+        mutableState.update {
+            it.copy(
+                inFlight = true,
+                pendingConfirmation = if (keepOverlay) it.pendingConfirmation else null,
+            )
+        }
         scope.launch {
             when (val outcome = executor.execute(action)) {
                 is CommandOutcome.Success -> {
@@ -296,6 +310,16 @@ class DashboardViewModel(
                     it.copy(inFlight = false, banner = "Command already in progress.")
                 }
                 is CommandOutcome.StatusSuccess -> mutableState.update { it.copy(inFlight = false) }
+            }
+            if (keepOverlay) {
+                mutableState.update { current ->
+                    val pending = current.pendingConfirmation
+                    if (pending != null && pending.action == action) {
+                        current.copy(pendingConfirmation = pending.copy(finished = true))
+                    } else {
+                        current
+                    }
+                }
             }
         }
     }

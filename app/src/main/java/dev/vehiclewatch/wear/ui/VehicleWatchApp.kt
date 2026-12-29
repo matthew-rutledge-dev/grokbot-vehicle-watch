@@ -1,6 +1,10 @@
 package dev.vehiclewatch.wear.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -9,11 +13,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.Text
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
@@ -22,6 +29,9 @@ import dev.vehiclewatch.wear.feature.dashboard.DashboardScreen
 import dev.vehiclewatch.wear.feature.enrollment.EnrollmentScreen
 import dev.vehiclewatch.wear.feature.settings.SettingsScreen
 import dev.vehiclewatch.wear.feature.voice.VoiceScreen
+
+private val SplashBackground = Color(0xFF1B4D3E)
+private val SplashForeground = Color(0xFFE8F5E9)
 
 private object Routes {
     const val ENROLLMENT = "enrollment"
@@ -61,10 +71,16 @@ fun VehicleWatchApp(
 @Composable
 private fun LaunchLoading() {
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SplashBackground),
         contentAlignment = Alignment.Center,
     ) {
-        CircularProgressIndicator()
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator()
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(text = "Loading…", color = SplashForeground)
+        }
     }
 }
 

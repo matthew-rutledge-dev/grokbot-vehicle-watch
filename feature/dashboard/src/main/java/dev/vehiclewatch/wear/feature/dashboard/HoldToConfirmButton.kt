@@ -1,5 +1,6 @@
 package dev.vehiclewatch.wear.feature.dashboard
 
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -13,7 +14,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,6 +47,7 @@ import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 const val HOLD_TO_CONFIRM_MS = 1_500L
@@ -53,12 +57,15 @@ const val TWO_TAP_TIMEOUT_MS = 3_000L
  * Circular hold-to-confirm control with a clearly visible filling progress ring around the button.
  *
  * Uses a non-clickable surface with [awaitEachGesture] directly on the control so no child
- * `clickable` modifier can swallow press events, and consumes down/move pointer events so
+ * clickable modifier can swallow press events, and consumes down/move pointer events so
  * parent Wear scroll or swipe-to-dismiss containers cannot steal an active hold.
  *
- * Hold duration is measured against real monotonic frame timestamps via [withFrameNanos]
- * rather than sequential `delay()` calls or Compose animation APIs, so it has no cumulative
- * Looper/frame drift and is completely unaffected by system animator duration scale.
+ * Completion is driven by an independent timer coroutine started on finger-down that waits
+ * with [delay] until the deadline (down time + [HOLD_TO_CONFIRM_MS]) measured with
+ * [SystemClock.uptimeMillis]. It does not depend on pointer events, so a perfectly still
+ * finger confirms at 1.5 s. The ring is animated from the same clock on each frame.
+ * The timer is cancelled on finger-up, gesture cancellation, or leaving the bounds, and
+ * fires exactly once per press.
  */
 @Composable
 fun HoldToConfirmButton(
@@ -76,6 +83,19 @@ fun HoldToConfirmButton(
 
     var progress by remember { mutableFloatStateOf(0f) }
     var holding by remember { mutableStateOf(false) }
+    var holdStartedAtMs by remember { mutableLongStateOf(-1L) }
+
+    // Ring animation: follows the same monotonic clock as the completion timer.
+    LaunchedEffect(holding, holdStartedAtMs, holdDurationMs) {
+        if (!holding || holdStartedAtMs < 0L) return@LaunchedEffect
+        val duration = holdDurationMs.coerceAtLeast(1L)
+        while (holding) {
+            withFrameNanos { }
+            val elapsed = (SystemClock.uptimeMillis() - holdStartedAtMs).coerceAtLeast(0L)
+            progress = (elapsed.toFloat() / duration.toFloat()).coerceIn(0.02f, 1f)
+            if (elapsed >= duration) break
+        }
+    }
 
     val containerColor = if (enabled) {
         MaterialTheme.colorScheme.primaryContainer
@@ -101,75 +121,91 @@ fun HoldToConfirmButton(
                 stateDescription = if (holding) "Holding" else "Ready"
                 progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
             }
-            .pointerInput(enabled, holdDurationMs) {
+            .pointerInput(enabled, holdDurationMs, label) {
                 if (!enabled) return@pointerInput
                 val touchSlopPx = 24.dp.toPx()
-                val durationNanos = holdDurationMs.coerceAtLeast(1L) * 1_000_000L
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
 
+                    val timer = HoldConfirmTimer(holdDurationMs) { SystemClock.uptimeMillis() }
+                    timer.start()
+                    holdStartedAtMs = SystemClock.uptimeMillis()
                     holding = true
                     progress = 0.02f
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    VehicleWatchLog.info("hold_started label=$label duration_ms=$holdDurationMs")
 
                     var completed = false
-                    val holdJob = scope.launch {
-                        var startNanos = -1L
-                        while (true) {
-                            val frameNanos = withFrameNanos { it }
-                            if (startNanos < 0L) {
-                                startNanos = frameNanos
+                        // Independent of pointer events: completes even if the finger never moves.
+                        val holdJob = scope.launch {
+                            val duration = holdDurationMs.coerceAtLeast(1L)
+                            delay(duration)
+                            // delay() waits at least the requested time. On device the monotonic clock
+                            // agrees, and if a wake-up were early we keep waiting until uptime really
+                            // reaches the deadline. Under the Compose test clock SystemClock does not
+                            // advance with virtual time (it only shows a few ms of wall time), so a
+                            // clock reading far below the duration after delay(duration) means the
+                            // clock is not tracking and the delay itself is authoritative.
+                            var clockTracksDelay = true
+                            while (clockTracksDelay) {
+                                val elapsed = timer.elapsedMs()
+                                if (elapsed >= duration) break
+                                if (elapsed < duration / 2) {
+                                    clockTracksDelay = false
+                                    break
+                                }
+                                delay((duration - elapsed).coerceAtLeast(1L))
                             }
-                            val elapsedNanos = (frameNanos - startNanos).coerceAtLeast(0L)
-                            if (elapsedNanos >= durationNanos) {
+                            if (if (!clockTracksDelay) timer.completeAfterDelay() else timer.tryComplete()) {
+                                completed = true
+                                val measured = timer.elapsedMs()
+                                val elapsed = if (clockTracksDelay) measured else maxOf(measured, duration)
+                                holding = false
                                 progress = 1f
-                                break
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                VehicleWatchLog.info("hold_completed label=$label elapsed_ms=$elapsed")
+                                currentOnConfirmed()
+                                progress = 0f
                             }
-                            val fraction = (elapsedNanos.toDouble() / durationNanos.toDouble())
-                                .toFloat()
-                                .coerceIn(0.02f, 1f)
-                            progress = fraction
                         }
-                        completed = true
-                        holding = false
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        currentOnConfirmed()
-                        progress = 0f
-                    }
 
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Main)
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                                ?: event.changes.firstOrNull()
-                            if (change == null || !change.pressed) {
-                                break
+                        var cancelledByGesture = false
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                    ?: event.changes.firstOrNull()
+                                if (change == null || !change.pressed) {
+                                    break
+                                }
+                                val pos = change.position
+                                val insideBounds = pos.x >= -touchSlopPx &&
+                                    pos.x <= size.width + touchSlopPx &&
+                                    pos.y >= -touchSlopPx &&
+                                    pos.y <= size.height + touchSlopPx
+                                if (!insideBounds) {
+                                    break
+                                }
+                                // Consume move events while holding so parent scroll / swipe-dismiss cannot hijack.
+                                change.consume()
                             }
-                            val pos = change.position
-                            val insideBounds = pos.x >= -touchSlopPx &&
-                                pos.x <= size.width + touchSlopPx &&
-                                pos.y >= -touchSlopPx &&
-                                pos.y <= size.height + touchSlopPx
-                            if (!insideBounds) {
-                                break
+                        } catch (cancelled: CancellationException) {
+                            cancelledByGesture = true
+                            throw cancelled
+                        } finally {
+                            if (!completed) {
+                                holdJob.cancel()
+                                val elapsed = timer.cancel()
+                                progress = 0f
+                                holding = false
+                                VehicleWatchLog.info(
+                                    "hold_cancelled label=$label elapsed_ms=$elapsed" +
+                                        if (cancelledByGesture) " reason=gesture_cancelled" else "",
+                                )
+                                currentOnHoldCancelled()
                             }
-                            // Consume move events while holding so parent scroll / swipe-dismiss cannot hijack.
-                            change.consume()
                         }
-                    } catch (cancelled: CancellationException) {
-                        holdJob.cancel()
-                        progress = 0f
-                        holding = false
-                        throw cancelled
-                    } finally {
-                        if (!completed) {
-                            holdJob.cancel()
-                            progress = 0f
-                            holding = false
-                            currentOnHoldCancelled()
-                        }
-                    }
                 }
             },
         contentAlignment = Alignment.Center,

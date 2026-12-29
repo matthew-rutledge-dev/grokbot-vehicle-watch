@@ -1,5 +1,6 @@
 package dev.vehiclewatch.wear.feature.dashboard
 
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -33,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -146,7 +148,7 @@ class HoldToConfirmUiTest {
         assertEquals(0, gateway.dispatched.size)
         composeRule.onNodeWithText("Frunk").assertIsDisplayed()
 
-        // Confirming Frunk dispatches FRUNK_OPEN and returns to the options screen.
+        // Confirming Frunk dispatches FRUNK_OPEN and stays on the confirmation screen (not the menu).
         composeRule.onNodeWithText("Frunk").performClick()
         composeRule.mainClock.advanceTimeByFrame()
         val frunkHold = composeRule.onNodeWithContentDescription("Hold to Frunk")
@@ -154,8 +156,121 @@ class HoldToConfirmUiTest {
         composeRule.mainClock.advanceTimeBy(HOLD_TO_CONFIRM_MS + 100L)
         composeRule.onRoot().performTouchInput { up() }
         composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeByFrame()
         assertEquals(listOf(CommandAction.FRUNK_OPEN), gateway.dispatched)
+        composeRule.onNodeWithText("Confirm Frunk").assertIsDisplayed()
+        composeRule.onNodeWithText("Back").assertIsDisplayed()
+        composeRule.onNodeWithText("Near car").assertIsNotDisplayed()
+
+        // Only Back returns to the options list, at the same place.
+        composeRule.onNodeWithText("Back").performClick()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.onNodeWithText("Near car").assertIsDisplayed()
         composeRule.onNodeWithText("Frunk").assertIsDisplayed()
+        assertEquals(listOf(CommandAction.FRUNK_OPEN), gateway.dispatched)
+    }
+
+    @Test
+    fun confirmationScreenStaysAfterCommandError() {
+        val gateway = UiFakeGatewayApi()
+        gateway.failCommands = true
+        val vm = buildUiViewModel(gateway = gateway)
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            MaterialTheme {
+                DashboardScreen(
+                    viewModel = vm,
+                    onOpenVoice = {},
+                    onOpenSettings = {},
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+
+        composeRule.onNodeWithText("Unlock").performClick()
+        composeRule.mainClock.advanceTimeByFrame()
+        val hold = composeRule.onNodeWithContentDescription("Hold to Unlock")
+        hold.performTouchInput { down(center) }
+        // Stationary finger: no move events at all.
+        composeRule.mainClock.advanceTimeBy(HOLD_TO_CONFIRM_MS + 100L)
+        composeRule.onRoot().performTouchInput { up() }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals(listOf(CommandAction.UNLOCK), gateway.dispatched)
+        composeRule.onNodeWithText("Confirm Unlock").assertIsDisplayed()
+        composeRule.onNodeWithText("Back").assertIsDisplayed()
+        composeRule.onNodeWithText("Near car").assertIsNotDisplayed()
+    }
+
+    @Test
+    fun stationaryFingerConfirmsAtAbout1500Ms() {
+        var confirmed = 0
+        var cancelled = 0
+        var confirmedAtMs = -1L
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            MaterialTheme {
+                HoldToConfirmButton(
+                    label = "Frunk",
+                    onConfirmed = {
+                        confirmed += 1
+                        confirmedAtMs = composeRule.mainClock.currentTime
+                    },
+                    onHoldCancelled = { cancelled += 1 },
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+
+        val button = composeRule.onNodeWithContentDescription("Hold to Frunk")
+        val downAtMs = composeRule.mainClock.currentTime
+        // Finger goes down and never moves: no further pointer events are injected.
+        button.performTouchInput { down(center) }
+
+        composeRule.mainClock.advanceTimeBy(1_450L)
+        assertEquals(0, confirmed)
+
+        composeRule.mainClock.advanceTimeBy(150L)
+        assertEquals(1, confirmed)
+        val heldMs = confirmedAtMs - downAtMs
+        assertTrue("confirmed after $heldMs ms", heldMs in 1_500L..1_700L)
+
+        // Still held and still: must not fire again.
+        composeRule.mainClock.advanceTimeBy(3_000L)
+        assertEquals(1, confirmed)
+
+        button.performTouchInput { up() }
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals(1, confirmed)
+        assertEquals(0, cancelled)
+    }
+
+    @Test
+    fun stationaryFingerReleasedEarlyNeverConfirms() {
+        var confirmed = 0
+        var cancelled = 0
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            MaterialTheme {
+                HoldToConfirmButton(
+                    label = "Unlock",
+                    onConfirmed = { confirmed += 1 },
+                    onHoldCancelled = { cancelled += 1 },
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+
+        val button = composeRule.onNodeWithContentDescription("Hold to Unlock")
+        button.performTouchInput { down(center) }
+        composeRule.mainClock.advanceTimeBy(1_000L)
+        button.performTouchInput { up() }
+        composeRule.mainClock.advanceTimeBy(2_000L)
+        assertEquals(0, confirmed)
+        assertEquals(1, cancelled)
     }
 
     @Test
@@ -194,6 +309,10 @@ class HoldToConfirmUiTest {
         composeRule.onRoot().performTouchInput { up() }
         composeRule.mainClock.advanceTimeByFrame()
         assertEquals(listOf(CommandAction.TRUNK_TOGGLE), gateway.dispatched)
+        // The confirmation screen stays up after the command; Back returns to the options list.
+        composeRule.onNodeWithText("Confirm Rear trunk").assertIsDisplayed()
+        composeRule.onNodeWithText("Back").performClick()
+        composeRule.mainClock.advanceTimeByFrame()
 
         // Scroll down to Garage (below Frunk in the lazy list) -> opens confirmation overlay; full hold dispatches garage_homelink.
         composeRule.onRoot().performTouchInput { swipeUp() }
@@ -288,6 +407,7 @@ class HoldToConfirmUiTest {
 
 private class UiFakeGatewayApi : GatewayApi {
     val dispatched = mutableListOf<CommandAction>()
+    var failCommands = false
 
     override suspend fun health(): GatewayResult<HealthResponse> =
         GatewayResult.Success(HealthResponse(ok = true), 200)
@@ -322,6 +442,9 @@ private class UiFakeGatewayApi : GatewayApi {
         request: CommandRequest,
     ): GatewayResult<CommandResponse> {
         dispatched += action
+        if (failCommands) {
+            return GatewayResult.Failure(GatewayFailureKind.NETWORK, "placeholder network failure")
+        }
         return GatewayResult.Success(
             CommandResponse(true, action.pathSegment, "req_${dispatched.size}", wokeCar = false, executedAt = "2026-12-26T17:50:05Z"),
             200,
