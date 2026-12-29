@@ -558,3 +558,61 @@ def test_fresh_pairing_code_cli_flag_round_trip() -> None:
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_garage_homelink_signed_success_and_idempotency(gateway) -> None:
+    server, client, clock = gateway
+    enroll_ok(client)
+    server.state.vehicle.asleep = False
+    _, before, _ = client.request("GET", "/v1/status", sign=True)
+    body = command_body(key="homelink-intent")
+    status, payload, _ = client.request("POST", "/v1/commands/garage_homelink", body=body, sign=True)
+    assert status == 200
+    assert payload["ok"] is True and payload["action"] == "garage_homelink"
+    clock.advance(6)
+    status, retry, _ = client.request("POST", "/v1/commands/garage_homelink", body=body, sign=True)
+    assert status == 200 and retry["request_id"] == payload["request_id"]
+    _, after, _ = client.request("GET", "/v1/status", sign=True)
+    for field in before:
+        if field not in {"updated_at", "stale_seconds"}:
+            assert after[field] == before[field], field
+
+
+def test_garage_homelink_rejects_unsigned_and_bad_signature(gateway) -> None:
+    _, client, _ = gateway
+    enroll_ok(client)
+    body = command_body(key="homelink-auth")
+    status, payload, _ = client.request("POST", "/v1/commands/garage_homelink", body=body)
+    assert status == 401 and payload["error"] == "invalid_signature"
+    client.key = WatchKey()
+    status, payload, _ = client.request("POST", "/v1/commands/garage_homelink", body=body, sign=True)
+    assert status == 401 and payload["error"] == "invalid_signature"
+
+
+def test_garage_homelink_does_not_allow_other_garage_actions(gateway) -> None:
+    _, client, _ = gateway
+    enroll_ok(client)
+    status, payload, _ = client.request(
+        "POST", "/v1/commands/garage_open", body=command_body(key="unknown-garage"), sign=True
+    )
+    assert status == 403 and payload["error"] == "command_not_allowed"
+
+
+def test_garage_homelink_asleep_requires_wake(gateway) -> None:
+    server, client, _ = gateway
+    enroll_ok(client)
+    server.state.vehicle.asleep = True
+    status, payload, _ = client.request(
+        "POST",
+        "/v1/commands/garage_homelink",
+        body=command_body(allow_wake=False, key="homelink-no-wake"),
+        sign=True,
+    )
+    assert status == 409 and payload["error"] == "vehicle_asleep"
+    status, payload, _ = client.request(
+        "POST",
+        "/v1/commands/garage_homelink",
+        body=command_body(allow_wake=True, key="homelink-wake"),
+        sign=True,
+    )
+    assert status == 200 and payload["woke_car"] is True

@@ -28,6 +28,7 @@ The watch client keys off the `error` string. HTTP status is informational.
 | `command_not_allowed` | 403 | `{action}` is not on the v1 allowlist |
 | `rate_limited` | 429 | Enroll, status, or command rate limit; honor `Retry-After` when present |
 | `vehicle_asleep` | 409 | Command requested with `allow_wake: false` while the vehicle is asleep |
+| `homelink_unavailable` | 409 | `garage_homelink` requested while the HomeLink entity is missing, `unavailable`, or `unknown`; nothing is pressed |
 | `upstream_error` | 502 | Gateway or vehicle upstream failure |
 
 `timestamp_skew` responses include `server_time` (ISO-8601 UTC) so the client can refresh its clock offset. Every response should include an HTTP `Date` header.
@@ -171,6 +172,7 @@ Signed. `{action}` must be one of:
 - `lock`
 - `unlock`
 - `trunk_toggle` (rear trunk only)
+- `garage_homelink` (trigger the vehicle's HomeLink)
 
 Any other action returns `403` with `command_not_allowed`.
 
@@ -181,6 +183,15 @@ Request body:
 ```json
 {"allow_wake": true, "idempotency_key": "11111111-1111-4111-8111-111111111111"}
 ```
+
+`garage_homelink` triggers the vehicle's HomeLink through Home Assistant `button.press` on `button.<entity_prefix>_homelink`. It uses the same signing, rate limits, idempotency, `allow_wake`, and response shape as the other commands. Before pressing, the gateway reads the cached Home Assistant state of that entity.
+
+| Condition | HTTP status | Error |
+|---|---|---|
+| Missing or invalid signature | 401 | `invalid_signature` |
+| HomeLink entity is missing, `unavailable`, or `unknown` | 409 | `homelink_unavailable` |
+| Vehicle is asleep and `allow_wake` is `false` | 409 | `vehicle_asleep` |
+| Home Assistant or the vehicle returns an error, including when the vehicle is not near a configured HomeLink location | 502 | `upstream_error` |
 
 `climate_on` may include `"temp_c": 20.5`. The gateway clamps `temp_c` to `15.0..28.0` and defaults to `20.5` when the field is omitted.
 
