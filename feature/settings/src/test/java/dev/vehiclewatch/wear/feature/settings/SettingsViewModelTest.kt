@@ -104,6 +104,7 @@ class SettingsViewModelTest {
         proximity = MutableStateFlow(ProximitySnapshot.AwaySafeDefault),
         wipeLocalEnrollment = { store.clear() },
         scope = scope,
+        backgroundDispatcher = (scope.coroutineContext[kotlin.coroutines.ContinuationInterceptor] as kotlinx.coroutines.CoroutineDispatcher),
         clock = { 1_767_000_000_000L },
         )
     }

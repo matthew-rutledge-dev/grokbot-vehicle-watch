@@ -25,7 +25,7 @@ import dev.vehiclewatch.wear.feature.voice.AndroidSpeechRecognizerClient
 import dev.vehiclewatch.wear.feature.voice.AndroidTextToSpeechSpeaker
 import dev.vehiclewatch.wear.feature.voice.VoiceViewModel
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.StateFlow
 
 class VehicleWatchContainer(
     context: Context,
@@ -54,7 +54,21 @@ class VehicleWatchContainer(
         wipeLocalEnrollment = { localRepository.clearEnrollment() },
     )
 
-    fun isEnrolled(): Boolean = runBlocking { localRepository.enrollment.read() != null }
+    private val enrollmentPresence = EnrollmentPresence(
+        scope = scope,
+        readEnrolled = { localRepository.enrollment.read() != null },
+    )
+
+    /**
+     * Non-blocking enrollment state: `null` until the stored enrollment has been read on
+     * Dispatchers.IO, then `true`/`false`. Never blocks the main thread.
+     */
+    val enrolled: StateFlow<Boolean?> = enrollmentPresence.enrolled
+
+    /** Records a local enrollment change so later UI reads see the new state. */
+    fun setEnrolled(enrolled: Boolean) {
+        enrollmentPresence.set(enrolled)
+    }
 
     fun unsignedGateway(baseUrl: String): GatewayApi =
         VehicleGatewayClient(

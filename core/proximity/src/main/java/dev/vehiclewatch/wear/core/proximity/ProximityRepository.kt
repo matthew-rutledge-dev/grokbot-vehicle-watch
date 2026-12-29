@@ -4,6 +4,8 @@ import dev.vehiclewatch.wear.core.data.ParkingFix
 import dev.vehiclewatch.wear.core.data.ParkingStore
 import dev.vehiclewatch.wear.core.model.ProximityState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -82,6 +84,13 @@ class ProximityRepository(
     }
 
     suspend fun refresh() {
+        // Location lookups and parking reads are binder/disk work; keep them off Main.
+        withContext(Dispatchers.IO) {
+            refreshLocked()
+        }
+    }
+
+    private suspend fun refreshLocked() {
         mutex.withLock {
             scanner.status.value.let { status ->
                 if (!status.scanning) {

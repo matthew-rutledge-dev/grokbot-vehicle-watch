@@ -174,6 +174,7 @@ class EnrollmentViewModelTest {
         gatewayFactory = { gateway },
         wipeLocalEnrollment = wipe,
         scope = scope,
+        keystoreDispatcher = (scope.coroutineContext[kotlin.coroutines.ContinuationInterceptor] as kotlinx.coroutines.CoroutineDispatcher),
     )
 }
 

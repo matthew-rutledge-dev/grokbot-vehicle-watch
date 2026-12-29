@@ -11,12 +11,15 @@ import dev.vehiclewatch.wear.core.network.GatewayApi
 import dev.vehiclewatch.wear.core.network.GatewayFailureKind
 import dev.vehiclewatch.wear.core.network.GatewayResult
 import dev.vehiclewatch.wear.core.network.GatewayUrlPolicy
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 
 enum class EnrollmentErrorKind {
@@ -58,6 +61,7 @@ class EnrollmentViewModel(
     private val gatewayFactory: EnrollmentGatewayFactory,
     private val wipeLocalEnrollment: suspend () -> Unit,
     private val scope: CoroutineScope,
+    private val keystoreDispatcher: CoroutineDispatcher = Dispatchers.Default,
     defaultGatewayUrl: String = EnrollmentUiState.DEFAULT_GATEWAY_URL,
     defaultDeviceLabel: String = EnrollmentUiState.DEFAULT_DEVICE_LABEL,
     private val enrolledAtProvider: () -> String = { Instant.now().toString() },
@@ -153,14 +157,18 @@ class EnrollmentViewModel(
         }
         scope.launch {
             try {
-                keyManager.generateKey()
+                // Keystore key generation and key reads are binder calls; keep them off Main.
+                val (publicKey, attestationChain) = withContext(keystoreDispatcher) {
+                    keyManager.generateKey()
+                    keyManager.publicKeySpkiB64() to keyManager.keyAttestationChainB64()
+                }
                 val gateway = gatewayFactory.create(normalizedUrl)
                 val result = gateway.enroll(
                     EnrollRequest(
                         pairingCode = pairingCode,
                         deviceLabel = deviceLabel,
-                        publicKeySpkiB64 = keyManager.publicKeySpkiB64(),
-                        keyAttestationChainB64 = keyManager.keyAttestationChainB64(),
+                        publicKeySpkiB64 = publicKey,
+                        keyAttestationChainB64 = attestationChain,
                     ),
                 )
                 when (result) {
@@ -202,7 +210,7 @@ class EnrollmentViewModel(
 
     private suspend fun handleFailure(failure: GatewayResult.Failure) {
         if (failure.errorCode == GatewayErrorCode.DEVICE_REVOKED || failure.httpStatus == 401) {
-            keyManager.deleteKey()
+            withContext(keystoreDispatcher) { keyManager.deleteKey() }
             wipeLocalEnrollment()
             mutableState.update {
                 it.copy(
