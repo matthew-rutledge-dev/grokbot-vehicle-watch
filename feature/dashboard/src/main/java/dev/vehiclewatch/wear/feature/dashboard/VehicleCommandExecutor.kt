@@ -157,6 +157,14 @@ class VehicleCommandExecutor(
                 else -> Unit
             }
         }
+        if (
+            action == CommandAction.FRUNK_OPEN &&
+            (failure.errorCode == GatewayErrorCode.COMMAND_NOT_ALLOWED || failure.httpStatus == 403)
+        ) {
+            return CommandOutcome.Failed(
+                message = "Frunk isn't enabled on the gateway yet.",
+            )
+        }
         val message = when (failure.errorCode) {
             GatewayErrorCode.RATE_LIMITED -> "Too many requests, wait a moment."
             GatewayErrorCode.VEHICLE_ASLEEP -> "Car is asleep. Confirm again to wake and retry."
@@ -179,6 +187,7 @@ class VehicleCommandExecutor(
         fun isHighRisk(action: CommandAction): Boolean =
             action == CommandAction.UNLOCK ||
                 action == CommandAction.TRUNK_TOGGLE ||
+                action == CommandAction.FRUNK_OPEN ||
                 action == CommandAction.GARAGE_HOMELINK
 
         fun successMessage(action: CommandAction): String = when (action) {
@@ -189,6 +198,7 @@ class VehicleCommandExecutor(
             CommandAction.LOCK -> "Car locked."
             CommandAction.UNLOCK -> "Car unlocked."
             CommandAction.TRUNK_TOGGLE -> "Rear trunk command sent."
+            CommandAction.FRUNK_OPEN -> "Frunk open command sent."
             CommandAction.GARAGE_HOMELINK -> "Garage HomeLink triggered."
         }
 

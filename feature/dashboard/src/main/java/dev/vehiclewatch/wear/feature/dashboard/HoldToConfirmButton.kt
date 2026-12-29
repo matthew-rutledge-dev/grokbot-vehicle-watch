@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,10 +44,9 @@ import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-const val HOLD_TO_CONFIRM_MS = 2_000L
+const val HOLD_TO_CONFIRM_MS = 1_500L
 const val TWO_TAP_TIMEOUT_MS = 3_000L
 
 /**
@@ -55,6 +55,10 @@ const val TWO_TAP_TIMEOUT_MS = 3_000L
  * Uses a non-clickable surface with [awaitEachGesture] directly on the control so no child
  * `clickable` modifier can swallow press events, and consumes down/move pointer events so
  * parent Wear scroll or swipe-to-dismiss containers cannot steal an active hold.
+ *
+ * Hold duration is measured against real monotonic frame timestamps via [withFrameNanos]
+ * rather than sequential `delay()` calls or Compose animation APIs, so it has no cumulative
+ * Looper/frame drift and is completely unaffected by system animator duration scale.
  */
 @Composable
 fun HoldToConfirmButton(
@@ -100,6 +104,7 @@ fun HoldToConfirmButton(
             .pointerInput(enabled, holdDurationMs) {
                 if (!enabled) return@pointerInput
                 val touchSlopPx = 24.dp.toPx()
+                val durationNanos = holdDurationMs.coerceAtLeast(1L) * 1_000_000L
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
@@ -110,11 +115,21 @@ fun HoldToConfirmButton(
 
                     var completed = false
                     val holdJob = scope.launch {
-                        val steps = 40
-                        val stepMs = (holdDurationMs / steps).coerceAtLeast(1L)
-                        for (index in 1..steps) {
-                            delay(stepMs)
-                            progress = index / steps.toFloat()
+                        var startNanos = -1L
+                        while (true) {
+                            val frameNanos = withFrameNanos { it }
+                            if (startNanos < 0L) {
+                                startNanos = frameNanos
+                            }
+                            val elapsedNanos = (frameNanos - startNanos).coerceAtLeast(0L)
+                            if (elapsedNanos >= durationNanos) {
+                                progress = 1f
+                                break
+                            }
+                            val fraction = (elapsedNanos.toDouble() / durationNanos.toDouble())
+                                .toFloat()
+                                .coerceIn(0.02f, 1f)
+                            progress = fraction
                         }
                         completed = true
                         holding = false

@@ -61,11 +61,13 @@ class GatewayContractTest {
                 "lock",
                 "unlock",
                 "trunk_toggle",
+                "frunk_open",
                 "garage_homelink",
             ),
             CommandAction.ALLOWLIST,
         )
         assertEquals(CommandAction.TRUNK_TOGGLE, CommandAction.fromPathSegment("trunk_toggle"))
+        assertEquals(CommandAction.FRUNK_OPEN, CommandAction.fromPathSegment("frunk_open"))
         assertEquals(CommandAction.GARAGE_HOMELINK, CommandAction.fromPathSegment("garage_homelink"))
         assertNull(CommandAction.fromPathSegment("frunk_toggle"))
     }

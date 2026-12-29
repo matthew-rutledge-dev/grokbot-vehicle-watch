@@ -148,7 +148,7 @@ class VoiceViewModel(
         if (pending != null) {
             VehicleWatchLog.info("guard_cancelled action=${pending.action.pathSegment} reason=user_cancelled source=voice")
         }
-        mutableState.update { it.copy(pendingConfirmation = null, banner = "Cancelled.") }
+        mutableState.update { it.copy(pendingConfirmation = null, banner = null) }
     }
 
     private fun queryStatus() {
@@ -184,6 +184,7 @@ class VoiceViewModel(
             val label = when (action) {
                 CommandAction.UNLOCK -> "Unlock"
                 CommandAction.TRUNK_TOGGLE -> "Rear trunk"
+                CommandAction.FRUNK_OPEN -> "Frunk"
                 CommandAction.GARAGE_HOMELINK -> "Garage"
                 else -> action.pathSegment
             }
