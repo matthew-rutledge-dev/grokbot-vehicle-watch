@@ -23,6 +23,9 @@ captures/
 *.jks
 *.keystore
 keystore.properties
+signing.env
+*.jks.b64
+*.keystore.b64
 google-services.json
 
 # Secrets and environment overrides
