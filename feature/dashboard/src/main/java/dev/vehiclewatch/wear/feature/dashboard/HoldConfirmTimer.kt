@@ -49,13 +49,6 @@ class HoldConfirmTimer(
         return true
     }
 
-    /** Marks complete without a clock check (used only when the clock did not advance at all). */
-    fun completeAfterDelay(): Boolean {
-        if (!isRunning) return false
-        finished = true
-        return true
-    }
-
     /** Stops the hold without completing. Returns the elapsed time for logging. */
     fun cancel(): Long {
         val elapsed = elapsedMs()

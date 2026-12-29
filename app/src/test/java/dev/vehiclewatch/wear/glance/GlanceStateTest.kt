@@ -194,4 +194,15 @@ class GlanceStateTest {
         markCachedLocked = { events += "cache" },
         refreshGlance = { events += "refresh" },
     )
+
+    @Test fun tileStillExposesOnlyLockAndOpen() {
+        assertEquals(listOf(TileChip.LOCK, TileChip.OPEN), TileChip.entries)
+        assertEquals(CommandAction.LOCK, GlanceMapper.commandFor(TileClick.LOCK))
+        for (chip in TileChip.entries) {
+            assertFalse(chip.label.contains("Honk", ignoreCase = true))
+            assertFalse(chip.label.contains("Sentry", ignoreCase = true))
+            assertFalse(chip.label.contains("Window", ignoreCase = true))
+            assertFalse(chip.label.contains("Charge", ignoreCase = true))
+        }
+    }
 }

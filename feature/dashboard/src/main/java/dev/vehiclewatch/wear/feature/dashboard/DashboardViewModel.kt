@@ -7,6 +7,7 @@ import dev.vehiclewatch.wear.core.data.StatusCache
 import dev.vehiclewatch.wear.core.data.WatchPreferences
 import dev.vehiclewatch.wear.core.model.CommandAction
 import dev.vehiclewatch.wear.core.model.ProximityState
+import dev.vehiclewatch.wear.core.model.SeatHeatLevel
 import dev.vehiclewatch.wear.core.model.StatusResponse
 import dev.vehiclewatch.wear.core.proximity.ProximitySnapshot
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +28,23 @@ enum class DashboardAction {
     CACHED_STATUS,
     CLIMATE,
     DEFROST,
+    SENTRY_ON,
+    SENTRY_OFF,
+    CHARGE_PORT_OPEN,
+    CHARGE_PORT_CLOSE,
+    SEAT_HEAT,
+    STEERING_HEAT_ON,
+    STEERING_HEAT_OFF,
+    PET_MODE_ON,
+    PET_MODE_OFF,
+    BIOWEAPON_MODE_ON,
+    BIOWEAPON_MODE_OFF,
+    WINDOWS_VENT,
+    WINDOWS_CLOSE,
+    CHARGE_START,
+    CHARGE_STOP,
+    FLASH_LIGHTS,
+    HONK,
     VOICE,
     SETTINGS,
 }
@@ -35,7 +53,7 @@ data class PendingConfirmation(
     val action: CommandAction,
     val label: String,
     val twoTapArmed: Boolean = false,
-    /** True once the confirmed command has finished (success or error); the overlay stays until Back. */
+    /** True once the latest confirmed command has finished; the user can confirm again or go Back. */
     val finished: Boolean = false,
 )
 
@@ -43,44 +61,28 @@ data class DashboardUiState(
     val layout: ProximityState = ProximityState.AWAY,
     val liveProximity: ProximitySnapshot = ProximitySnapshot.Unknown,
     val override: ProximityOverride = ProximityOverride.AUTO,
-    val primaryActions: List<DashboardAction> = AWAY_PRIMARY,
-    val quickActions: List<DashboardAction> = AWAY_QUICK,
     val cachedStatus: StatusResponse? = null,
+    val statusReceivedAtMs: Long? = null,
     val climateOn: Boolean = false,
     val defrostOn: Boolean = false,
     val locked: Boolean? = null,
+    val seatHeatPickerOpen: Boolean = false,
+    /** Last seat heat level successfully sent during this session; status does not report it. */
+    val seatHeatLevel: SeatHeatLevel? = null,
     val confirmGuardMode: ConfirmGuardMode = ConfirmGuardMode.HOLD_TO_CONFIRM,
     val pendingConfirmation: PendingConfirmation? = null,
     val inFlight: Boolean = false,
     val banner: String? = null,
+    /** Control next to which the dashboard shows the latest result; null shows it at the top. */
+    val bannerAction: DashboardAction? = null,
     val revoked: Boolean = false,
     val lastIdempotencyKey: String? = null,
 ) {
-    companion object {
-        val NEAR_PRIMARY = listOf(
-            DashboardAction.LOCK,
-            DashboardAction.UNLOCK,
-            DashboardAction.REAR_TRUNK,
-            DashboardAction.FRUNK,
-            DashboardAction.GARAGE,
-        )
-        val NEAR_QUICK = listOf(
-            DashboardAction.CACHED_STATUS,
-            DashboardAction.CLIMATE,
-            DashboardAction.DEFROST,
-            DashboardAction.VOICE,
-            DashboardAction.SETTINGS,
-        )
-        val AWAY_PRIMARY = listOf(DashboardAction.CACHED_STATUS, DashboardAction.CLIMATE, DashboardAction.DEFROST)
-        val AWAY_QUICK = listOf(
-            DashboardAction.LOCK,
-            DashboardAction.UNLOCK,
-            DashboardAction.FRUNK,
-            DashboardAction.GARAGE,
-            DashboardAction.VOICE,
-            DashboardAction.SETTINGS,
-        )
-    }
+    val sections: List<DashboardSection>
+        get() = DashboardSections.forLayout(layout)
+
+    val actions: List<DashboardAction>
+        get() = DashboardSections.actionsFor(layout)
 }
 
 class DashboardViewModel(
@@ -98,7 +100,9 @@ class DashboardViewModel(
 
     init {
         scope.launch {
-            applyCachedStatus(statusCache.read())
+            val initialStatus = statusCache.read()
+            val cachedAt = statusCache.readCachedAtEpochMs()
+            applyCachedStatus(initialStatus, receivedAtMs = cachedAt)
             reloadPreferences()
             refreshCachedStatus(showBanner = false)
         }
@@ -124,10 +128,20 @@ class DashboardViewModel(
                 is CommandOutcome.StatusSuccess -> {
                     applyCachedStatus(outcome.status)
                     if (showBanner) {
-                        mutableState.update { it.copy(banner = "Cached status updated.") }
+                        mutableState.update {
+                            it.copy(
+                                banner = "Cached status updated.",
+                                bannerAction = DashboardAction.CACHED_STATUS,
+                            )
+                        }
                     }
                 }
-                is CommandOutcome.Failed -> handleFailure(outcome)
+                is CommandOutcome.Failed -> {
+                    if (mutableState.value.pendingConfirmation == null && !mutableState.value.inFlight) {
+                        mutableState.update { it.copy(bannerAction = DashboardAction.CACHED_STATUS) }
+                    }
+                    handleFailure(outcome)
+                }
                 else -> Unit
             }
         }
@@ -148,6 +162,52 @@ class DashboardViewModel(
         requestAction(action, "Climate")
     }
 
+    fun onDashboardAction(action: DashboardAction) {
+        when (action) {
+            DashboardAction.LOCK -> onLock()
+            DashboardAction.UNLOCK -> onUnlock()
+            DashboardAction.REAR_TRUNK -> onRearTrunk()
+            DashboardAction.FRUNK -> onFrunk()
+            DashboardAction.GARAGE -> onGarage()
+            DashboardAction.CACHED_STATUS -> refreshCachedStatus()
+            DashboardAction.CLIMATE -> onClimateToggle()
+            DashboardAction.DEFROST -> onDefrostToggle()
+            DashboardAction.SENTRY_ON -> requestAction(CommandAction.SENTRY_ON, "Sentry on")
+            DashboardAction.SENTRY_OFF -> requestAction(CommandAction.SENTRY_OFF, "Sentry off")
+            DashboardAction.CHARGE_PORT_OPEN ->
+                requestAction(CommandAction.CHARGE_PORT_OPEN, "Open charge port")
+            DashboardAction.CHARGE_PORT_CLOSE ->
+                requestAction(CommandAction.CHARGE_PORT_CLOSE, "Close charge port")
+            DashboardAction.SEAT_HEAT -> openSeatHeatPicker()
+            DashboardAction.STEERING_HEAT_ON ->
+                requestAction(CommandAction.STEERING_WHEEL_HEAT_ON, "Steering wheel heat on")
+            DashboardAction.STEERING_HEAT_OFF ->
+                requestAction(CommandAction.STEERING_WHEEL_HEAT_OFF, "Steering wheel heat off")
+            DashboardAction.PET_MODE_ON -> requestAction(CommandAction.PET_MODE_ON, "Pet Mode on")
+            DashboardAction.PET_MODE_OFF -> requestAction(CommandAction.PET_MODE_OFF, "Pet Mode off")
+            DashboardAction.BIOWEAPON_MODE_ON ->
+                requestAction(CommandAction.BIOWEAPON_MODE_ON, "Bioweapon Defense Mode on")
+            DashboardAction.BIOWEAPON_MODE_OFF ->
+                requestAction(CommandAction.BIOWEAPON_MODE_OFF, "Bioweapon Defense Mode off")
+            DashboardAction.WINDOWS_VENT -> requestAction(CommandAction.WINDOWS_VENT, "Vent windows")
+            DashboardAction.WINDOWS_CLOSE -> requestAction(CommandAction.WINDOWS_CLOSE, "Close windows")
+            DashboardAction.CHARGE_START -> requestAction(CommandAction.CHARGE_START, "Start charging")
+            DashboardAction.CHARGE_STOP -> requestAction(CommandAction.CHARGE_STOP, "Stop charging")
+            DashboardAction.FLASH_LIGHTS -> requestAction(CommandAction.FLASH_LIGHTS, "Flash lights")
+            DashboardAction.HONK -> requestAction(CommandAction.HONK_HORN, "Honk")
+            DashboardAction.VOICE, DashboardAction.SETTINGS -> Unit
+        }
+    }
+
+    private fun openSeatHeatPicker() {
+        mutableState.update { it.copy(seatHeatPickerOpen = !it.seatHeatPickerOpen) }
+    }
+
+    fun onSeatHeat(level: SeatHeatLevel) {
+        mutableState.update { it.copy(seatHeatPickerOpen = false) }
+        requestAction(CommandAction.SEAT_HEAT_DRIVER, "Seat heat", level.wireValue)
+    }
+
     fun onDefrostToggle() {
         val action = if (mutableState.value.defrostOn) CommandAction.DEFROST_OFF else CommandAction.DEFROST_ON
         requestAction(action, "Defrost")
@@ -155,7 +215,7 @@ class DashboardViewModel(
 
     fun confirmPendingHold() {
         val pending = mutableState.value.pendingConfirmation ?: return
-        if (pending.finished || mutableState.value.inFlight) return
+        if (mutableState.value.inFlight) return
         twoTapTimeoutJob?.cancel()
         twoTapTimeoutJob = null
         VehicleWatchLog.info("guard_completed action=${pending.action.pathSegment} mode=hold")
@@ -165,7 +225,7 @@ class DashboardViewModel(
     fun onPendingHoldCancelled() {
         val pending = mutableState.value.pendingConfirmation ?: return
         // Releasing the finger after the hold already confirmed must not overwrite the result.
-        if (pending.finished || mutableState.value.inFlight) return
+        if (mutableState.value.inFlight) return
         VehicleWatchLog.info("guard_cancelled action=${pending.action.pathSegment} reason=released_early")
         mutableState.update {
             it.copy(banner = "Hold longer to confirm ${pending.label}.")
@@ -174,7 +234,7 @@ class DashboardViewModel(
 
     fun confirmPendingTwoTap() {
         val pending = mutableState.value.pendingConfirmation ?: return
-        if (pending.finished || mutableState.value.inFlight) return
+        if (mutableState.value.inFlight) return
         if (!pending.twoTapArmed) {
             VehicleWatchLog.info("guard_armed action=${pending.action.pathSegment} mode=two_tap")
             mutableState.update {
@@ -217,7 +277,8 @@ class DashboardViewModel(
 
     fun consumeRevoked(): Boolean = mutableState.value.revoked
 
-    private fun requestAction(action: CommandAction, label: String) {
+    private fun requestAction(action: CommandAction, label: String, level: Int? = null) {
+        mutableState.update { it.copy(bannerAction = dashboardActionFor(action)) }
         VehicleWatchLog.info("action_requested action=${action.pathSegment}")
         if (mutableState.value.inFlight || executor.isInFlight()) {
             VehicleWatchLog.info("guard_cancelled action=${action.pathSegment} reason=busy")
@@ -251,10 +312,10 @@ class DashboardViewModel(
             }
             return
         }
-        executeConfirmed(action)
+        executeConfirmed(action, level)
     }
 
-    private fun executeConfirmed(action: CommandAction) {
+    private fun executeConfirmed(action: CommandAction, level: Int? = null) {
         if (mutableState.value.inFlight || executor.isInFlight()) {
             VehicleWatchLog.info("guard_cancelled action=${action.pathSegment} reason=busy")
             mutableState.update { it.copy(banner = "Command already in progress.") }
@@ -266,11 +327,15 @@ class DashboardViewModel(
         mutableState.update {
             it.copy(
                 inFlight = true,
-                pendingConfirmation = if (keepOverlay) it.pendingConfirmation else null,
+                pendingConfirmation = if (keepOverlay) {
+                    it.pendingConfirmation?.copy(finished = false, twoTapArmed = false)
+                } else {
+                    null
+                },
             )
         }
         scope.launch {
-            when (val outcome = executor.execute(action)) {
+            when (val outcome = executor.execute(action, level = level)) {
                 is CommandOutcome.Success -> {
                     val current = mutableState.value.cachedStatus
                     val updated = current?.let { status ->
@@ -283,15 +348,37 @@ class DashboardViewModel(
                             CommandAction.DEFROST_OFF -> status.copy(defrostOn = false)
                             CommandAction.TRUNK_TOGGLE -> status.copy(trunkOpen = !status.trunkOpen)
                             CommandAction.FRUNK_OPEN -> status.copy(frunkOpen = true)
-                            CommandAction.GARAGE_HOMELINK -> status
+                            CommandAction.SENTRY_ON -> status.copy(sentryOn = true)
+                            CommandAction.SENTRY_OFF -> status.copy(sentryOn = false)
+                            CommandAction.GARAGE_HOMELINK,
+                            CommandAction.FLASH_LIGHTS,
+                            CommandAction.HONK_HORN,
+                            CommandAction.CHARGE_PORT_OPEN,
+                            CommandAction.CHARGE_PORT_CLOSE,
+                            CommandAction.CHARGE_START,
+                            CommandAction.CHARGE_STOP,
+                            CommandAction.WINDOWS_VENT,
+                            CommandAction.WINDOWS_CLOSE,
+                            CommandAction.SEAT_HEAT_DRIVER,
+                            CommandAction.STEERING_WHEEL_HEAT_ON,
+                            CommandAction.STEERING_WHEEL_HEAT_OFF,
+                            CommandAction.PET_MODE_ON,
+                            CommandAction.PET_MODE_OFF,
+                            CommandAction.BIOWEAPON_MODE_ON,
+                            CommandAction.BIOWEAPON_MODE_OFF -> status
                         }
                     }
                     if (updated != null) statusCache.write(updated)
-                    applyCachedStatus(updated ?: current)
+                    applyCachedStatus(updated ?: current, preserveAge = true)
                     mutableState.update {
                         it.copy(
                             inFlight = false,
                             banner = outcome.message,
+                            seatHeatLevel = if (action == CommandAction.SEAT_HEAT_DRIVER) {
+                                SeatHeatLevel.fromWireValue(level)
+                            } else {
+                                it.seatHeatLevel
+                            },
                             lastIdempotencyKey = outcome.response.requestId,
                         )
                     }
@@ -334,10 +421,22 @@ class DashboardViewModel(
         }
     }
 
-    private fun applyCachedStatus(status: StatusResponse?) {
+    private fun applyCachedStatus(
+        status: StatusResponse?,
+        receivedAtMs: Long? = null,
+        preserveAge: Boolean = false,
+    ) {
+        val now = System.currentTimeMillis()
         mutableState.update {
+            val receivedAt = when {
+                status == null -> null
+                preserveAge && it.statusReceivedAtMs != null -> it.statusReceivedAtMs
+                receivedAtMs != null -> receivedAtMs
+                else -> now
+            }
             it.copy(
                 cachedStatus = status,
+                statusReceivedAtMs = receivedAt,
                 climateOn = status?.climateOn == true,
                 defrostOn = status?.defrostOn == true,
                 locked = status?.locked,
@@ -363,18 +462,6 @@ class DashboardViewModel(
                 ProximityState.AWAY, ProximityState.UNKNOWN -> ProximityState.AWAY
             }
         }
-        return if (layout == ProximityState.NEAR) {
-            copy(
-                layout = layout,
-                primaryActions = DashboardUiState.NEAR_PRIMARY,
-                quickActions = DashboardUiState.NEAR_QUICK,
-            )
-        } else {
-            copy(
-                layout = layout,
-                primaryActions = DashboardUiState.AWAY_PRIMARY,
-                quickActions = DashboardUiState.AWAY_QUICK,
-            )
-        }
+        return copy(layout = layout)
     }
 }

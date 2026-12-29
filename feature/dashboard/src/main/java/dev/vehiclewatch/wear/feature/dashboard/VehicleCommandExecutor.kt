@@ -10,6 +10,7 @@ import dev.vehiclewatch.wear.core.model.CommandAction
 import dev.vehiclewatch.wear.core.model.CommandRequest
 import dev.vehiclewatch.wear.core.model.CommandResponse
 import dev.vehiclewatch.wear.core.model.GatewayErrorCode
+import dev.vehiclewatch.wear.core.model.SeatHeatLevel
 import dev.vehiclewatch.wear.core.model.StatusResponse
 import dev.vehiclewatch.wear.core.network.GatewayApi
 import dev.vehiclewatch.wear.core.network.GatewayFailureKind
@@ -64,7 +65,11 @@ class VehicleCommandExecutor(
         }
     }
 
-    suspend fun execute(action: CommandAction, allowWake: Boolean = true): CommandOutcome {
+    suspend fun execute(
+        action: CommandAction,
+        allowWake: Boolean = true,
+        level: Int? = null,
+    ): CommandOutcome {
         if (!deviceSecurity.isDeviceSecure()) {
             VehicleWatchLog.info("guard_blocked action=${action.pathSegment} reason=wrist_lock_missing")
             return CommandOutcome.BlockedWristLockMissing
@@ -86,6 +91,7 @@ class VehicleCommandExecutor(
             val request = CommandRequest(
                 allowWake = allowWake,
                 idempotencyKey = uuidFactory(),
+                level = level,
             )
             VehicleWatchLog.info("command_sending action=${action.pathSegment}")
             when (val result = gateway.command(action, request)) {
@@ -95,7 +101,12 @@ class VehicleCommandExecutor(
                             "status=ok woke_car=${result.value.wokeCar}",
                     )
                     val woke = result.value.wokeCar
-                    val base = successMessage(action)
+                    val seat = SeatHeatLevel.fromWireValue(level)
+                    val base = if (action == CommandAction.SEAT_HEAT_DRIVER && seat != null) {
+                        "Seat heat " + seat.label.lowercase() + "."
+                    } else {
+                        successMessage(action)
+                    }
                     val message = if (woke) "$base Car was woken." else base
                     CommandOutcome.Success(result.value, message)
                 }
@@ -142,6 +153,14 @@ class VehicleCommandExecutor(
                 revoked = true,
             )
         }
+        if (
+            failure.errorCode == GatewayErrorCode.VEHICLE_REFUSED ||
+            failure.errorWireValue == GatewayErrorCode.VEHICLE_REFUSED.wireValue
+        ) {
+            return CommandOutcome.Failed(
+                message = dev.vehiclewatch.wear.core.model.vehicleRefusedMessage(failure.reason),
+            )
+        }
         if (action == CommandAction.GARAGE_HOMELINK) {
             when (failure.errorCode) {
                 GatewayErrorCode.HOMELINK_UNAVAILABLE -> return CommandOutcome.Failed(
@@ -165,6 +184,12 @@ class VehicleCommandExecutor(
                 message = "Frunk isn't enabled on the gateway yet.",
             )
         }
+        if (
+            (action in ADDITIONAL_CONTROLS) &&
+            (failure.errorCode == GatewayErrorCode.COMMAND_NOT_ALLOWED || failure.httpStatus == 403)
+        ) {
+            return CommandOutcome.Failed(message = "Not enabled on the server yet")
+        }
         if (action == CommandAction.FRUNK_OPEN) {
             when {
                 failure.httpStatus == 409 && failure.errorCode == GatewayErrorCode.FRUNK_UNAVAILABLE ->
@@ -175,6 +200,30 @@ class VehicleCommandExecutor(
                     return CommandOutcome.Failed(message = "Couldn't reach the car.")
             }
         }
+        val unavailable = failure.errorCode?.unavailableMessage
+        if (unavailable != null) return CommandOutcome.Failed(message = unavailable)
+        if (action != null && failure.httpStatus != null) {
+            val newControl = action in ADDITIONAL_CONTROLS
+            if (newControl) {
+                if (
+                    action == CommandAction.SEAT_HEAT_DRIVER &&
+                    failure.httpStatus == 400 &&
+                    failure.errorCode in setOf(
+                        GatewayErrorCode.UPSTREAM_ERROR,
+                        GatewayErrorCode.INVALID_REQUEST,
+                    )
+                ) {
+                    return CommandOutcome.Failed(message = "Invalid seat heat level.")
+                }
+                when (failure.errorCode) {
+                    GatewayErrorCode.VEHICLE_ASLEEP ->
+                        return CommandOutcome.Failed(message = "Car is asleep.", asleep = true)
+                    GatewayErrorCode.UPSTREAM_ERROR ->
+                        return CommandOutcome.Failed(message = "Couldn't reach the car. Try again.")
+                    else -> Unit
+                }
+            }
+        }
         val message = when (failure.errorCode) {
             GatewayErrorCode.RATE_LIMITED -> "Too many requests, wait a moment."
             GatewayErrorCode.VEHICLE_ASLEEP -> "Car is asleep. Confirm again to wake and retry."
@@ -182,6 +231,7 @@ class VehicleCommandExecutor(
             GatewayErrorCode.FRUNK_UNAVAILABLE -> "Frunk isn't available right now."
             GatewayErrorCode.UPSTREAM_ERROR -> "Car or gateway error, try again."
             GatewayErrorCode.COMMAND_NOT_ALLOWED -> "That command is not allowed."
+            GatewayErrorCode.VEHICLE_REFUSED -> dev.vehiclewatch.wear.core.model.vehicleRefusedMessage(failure.reason)
             else -> when (failure.kind) {
                 GatewayFailureKind.NETWORK, GatewayFailureKind.TLS ->
                     "Network error while contacting the gateway."
@@ -195,11 +245,36 @@ class VehicleCommandExecutor(
     }
 
     companion object {
+        private val ADDITIONAL_CONTROLS = setOf(
+            CommandAction.FLASH_LIGHTS,
+            CommandAction.HONK_HORN,
+            CommandAction.CHARGE_PORT_OPEN,
+            CommandAction.CHARGE_PORT_CLOSE,
+            CommandAction.CHARGE_START,
+            CommandAction.CHARGE_STOP,
+            CommandAction.SENTRY_ON,
+            CommandAction.SENTRY_OFF,
+            CommandAction.WINDOWS_VENT,
+            CommandAction.WINDOWS_CLOSE,
+            CommandAction.SEAT_HEAT_DRIVER,
+            CommandAction.STEERING_WHEEL_HEAT_ON,
+            CommandAction.STEERING_WHEEL_HEAT_OFF,
+            CommandAction.PET_MODE_ON,
+            CommandAction.PET_MODE_OFF,
+            CommandAction.BIOWEAPON_MODE_ON,
+            CommandAction.BIOWEAPON_MODE_OFF,
+        )
+
         fun isHighRisk(action: CommandAction): Boolean =
             action == CommandAction.UNLOCK ||
                 action == CommandAction.TRUNK_TOGGLE ||
                 action == CommandAction.FRUNK_OPEN ||
-                action == CommandAction.GARAGE_HOMELINK
+                action == CommandAction.GARAGE_HOMELINK ||
+                action == CommandAction.SENTRY_OFF ||
+                action == CommandAction.WINDOWS_VENT ||
+                action == CommandAction.CHARGE_PORT_OPEN ||
+                action == CommandAction.HONK_HORN ||
+                action == CommandAction.PET_MODE_OFF
 
         fun successMessage(action: CommandAction): String = when (action) {
             CommandAction.CLIMATE_ON -> "Climate on."
@@ -211,6 +286,23 @@ class VehicleCommandExecutor(
             CommandAction.TRUNK_TOGGLE -> "Rear trunk command sent."
             CommandAction.FRUNK_OPEN -> "Frunk open command sent."
             CommandAction.GARAGE_HOMELINK -> "Garage HomeLink triggered."
+            CommandAction.FLASH_LIGHTS -> "Lights flashed."
+            CommandAction.HONK_HORN -> "Horn honked."
+            CommandAction.CHARGE_PORT_OPEN -> "Charge port open command sent."
+            CommandAction.CHARGE_PORT_CLOSE -> "Charge port close command sent."
+            CommandAction.CHARGE_START -> "Start charging command sent."
+            CommandAction.CHARGE_STOP -> "Stop charging command sent."
+            CommandAction.SENTRY_ON -> "Sentry mode on."
+            CommandAction.SENTRY_OFF -> "Sentry mode off."
+            CommandAction.WINDOWS_VENT -> "Vent windows command sent."
+            CommandAction.WINDOWS_CLOSE -> "Close windows command sent."
+            CommandAction.SEAT_HEAT_DRIVER -> "Seat heat command sent."
+            CommandAction.STEERING_WHEEL_HEAT_ON -> "Steering wheel heat on."
+            CommandAction.STEERING_WHEEL_HEAT_OFF -> "Steering wheel heat off."
+            CommandAction.PET_MODE_ON -> "Pet Mode on."
+            CommandAction.PET_MODE_OFF -> "Pet Mode off."
+            CommandAction.BIOWEAPON_MODE_ON -> "Bioweapon Defense Mode on."
+            CommandAction.BIOWEAPON_MODE_OFF -> "Bioweapon Defense Mode off."
         }
 
         fun statusSummary(status: StatusResponse): String {

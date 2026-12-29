@@ -63,6 +63,23 @@ class GatewayContractTest {
                 "trunk_toggle",
                 "frunk_open",
                 "garage_homelink",
+                "flash_lights",
+                "honk_horn",
+                "charge_port_open",
+                "charge_port_close",
+                "charge_start",
+                "charge_stop",
+                "sentry_on",
+                "sentry_off",
+                "windows_vent",
+                "windows_close",
+                "seat_heat_driver",
+                "steering_wheel_heat_on",
+                "steering_wheel_heat_off",
+                "pet_mode_on",
+                "pet_mode_off",
+                "bioweapon_mode_on",
+                "bioweapon_mode_off",
             ),
             CommandAction.ALLOWLIST,
         )
@@ -81,6 +98,7 @@ class GatewayContractTest {
         assertTrue(json.contains("\"allow_wake\":true"))
         assertTrue(json.contains("\"idempotency_key\":\"11111111-1111-4111-8111-111111111111\""))
         assertTrue(!json.contains("temp_c"))
+        assertTrue(!json.contains("level"))
     }
 
     @Test
@@ -90,6 +108,7 @@ class GatewayContractTest {
         """.trimIndent()
         val decoded = GatewayJson.decodeFromString(GatewayErrorResponse.serializer(), payload)
         assertEquals(GatewayErrorCode.DEVICE_REVOKED, GatewayErrorCode.fromWireValue(decoded.error))
+        assertEquals(null, decoded.reason)
         assertEquals(
             setOf(
                 "invalid_signature",
@@ -101,7 +120,19 @@ class GatewayContractTest {
                 "vehicle_asleep",
                 "homelink_unavailable",
                 "frunk_unavailable",
+                "flash_lights_unavailable",
+                "honk_horn_unavailable",
+                "charge_port_unavailable",
+                "charge_unavailable",
+                "sentry_unavailable",
+                "windows_unavailable",
+                "seat_heat_unavailable",
+                "steering_wheel_heat_unavailable",
+                "pet_mode_unavailable",
+                "bioweapon_mode_unavailable",
+                "invalid_request",
                 "upstream_error",
+                "vehicle_refused",
             ),
             GatewayErrorCode.entries.map { it.wireValue }.toSet(),
         )

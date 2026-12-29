@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -75,11 +76,13 @@ fun HoldToConfirmButton(
     enabled: Boolean = true,
     holdDurationMs: Long = HOLD_TO_CONFIRM_MS,
     onHoldCancelled: () -> Unit = {},
+    clock: () -> Long = SystemClock::uptimeMillis,
 ) {
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val currentOnConfirmed by rememberUpdatedState(onConfirmed)
     val currentOnHoldCancelled by rememberUpdatedState(onHoldCancelled)
+    val currentClock by rememberUpdatedState(clock)
 
     var progress by remember { mutableFloatStateOf(0f) }
     var holding by remember { mutableStateOf(false) }
@@ -91,7 +94,7 @@ fun HoldToConfirmButton(
         val duration = holdDurationMs.coerceAtLeast(1L)
         while (holding) {
             withFrameNanos { }
-            val elapsed = (SystemClock.uptimeMillis() - holdStartedAtMs).coerceAtLeast(0L)
+            val elapsed = (currentClock() - holdStartedAtMs).coerceAtLeast(0L)
             progress = (elapsed.toFloat() / duration.toFloat()).coerceIn(0.02f, 1f)
             if (elapsed >= duration) break
         }
@@ -118,7 +121,12 @@ fun HoldToConfirmButton(
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 contentDescription = "Hold to $label"
-                stateDescription = if (holding) "Holding" else "Ready"
+                if (!enabled) disabled()
+                stateDescription = when {
+                    !enabled -> "Sending"
+                    holding -> "Holding"
+                    else -> "Ready"
+                }
                 progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
             }
             .pointerInput(enabled, holdDurationMs, label) {
@@ -128,9 +136,10 @@ fun HoldToConfirmButton(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
 
-                    val timer = HoldConfirmTimer(holdDurationMs) { SystemClock.uptimeMillis() }
+                    val pressClock = currentClock
+                    val timer = HoldConfirmTimer(holdDurationMs, pressClock)
                     timer.start()
-                    holdStartedAtMs = SystemClock.uptimeMillis()
+                    holdStartedAtMs = pressClock()
                     holding = true
                     progress = 0.02f
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -141,26 +150,14 @@ fun HoldToConfirmButton(
                         val holdJob = scope.launch {
                             val duration = holdDurationMs.coerceAtLeast(1L)
                             delay(duration)
-                            // delay() waits at least the requested time. On device the monotonic clock
-                            // agrees, and if a wake-up were early we keep waiting until uptime really
-                            // reaches the deadline. Under the Compose test clock SystemClock does not
-                            // advance with virtual time (it only shows a few ms of wall time), so a
-                            // clock reading far below the duration after delay(duration) means the
-                            // clock is not tracking and the delay itself is authoritative.
-                            var clockTracksDelay = true
-                            while (clockTracksDelay) {
-                                val elapsed = timer.elapsedMs()
-                                if (elapsed >= duration) break
-                                if (elapsed < duration / 2) {
-                                    clockTracksDelay = false
-                                    break
-                                }
-                                delay((duration - elapsed).coerceAtLeast(1L))
+                            // Wait until the injected monotonic clock also reaches the deadline.
+                            while (!timer.isDue()) {
+                                if (!timer.isRunning) break
+                                delay(timer.remainingMs().coerceAtLeast(1L))
                             }
-                            if (if (!clockTracksDelay) timer.completeAfterDelay() else timer.tryComplete()) {
+                            if (timer.tryComplete()) {
                                 completed = true
-                                val measured = timer.elapsedMs()
-                                val elapsed = if (clockTracksDelay) measured else maxOf(measured, duration)
+                                val elapsed = timer.elapsedMs()
                                 holding = false
                                 progress = 1f
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)

@@ -73,6 +73,12 @@ android {
                 keyAlias = signingValues.getValue("VW_KEY_ALIAS")
                 keyPassword = signingValues.getValue("VW_KEY_PASSWORD")
             }
+            create("release") {
+                storeFile = rootProject.file(signingValues.getValue("VW_KEYSTORE_PATH")!!)
+                storePassword = signingValues.getValue("VW_KEYSTORE_PASSWORD")
+                keyAlias = signingValues.getValue("VW_KEY_ALIAS")
+                keyPassword = signingValues.getValue("VW_KEY_PASSWORD")
+            }
         }
     }
 
@@ -84,8 +90,11 @@ android {
             signingConfig = selectedSigningConfig
         }
         release {
-            signingConfig = selectedSigningConfig
-            isMinifyEnabled = false
+            // Same stable key as debug, so a release APK updates the installed app in place.
+            signingConfig = if (hasProjectSigning) signingConfigs.getByName("release") else selectedSigningConfig
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -129,6 +138,7 @@ dependencies {
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.fragment)
