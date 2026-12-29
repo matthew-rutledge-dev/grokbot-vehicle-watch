@@ -165,10 +165,21 @@ class VehicleCommandExecutor(
                 message = "Frunk isn't enabled on the gateway yet.",
             )
         }
+        if (action == CommandAction.FRUNK_OPEN) {
+            when {
+                failure.httpStatus == 409 && failure.errorCode == GatewayErrorCode.FRUNK_UNAVAILABLE ->
+                    return CommandOutcome.Failed(message = "Frunk isn't available right now.")
+                failure.httpStatus == 409 && failure.errorCode == GatewayErrorCode.VEHICLE_ASLEEP ->
+                    return CommandOutcome.Failed(message = "Car is asleep.", asleep = true)
+                failure.httpStatus == 502 && failure.errorCode == GatewayErrorCode.UPSTREAM_ERROR ->
+                    return CommandOutcome.Failed(message = "Couldn't reach the car.")
+            }
+        }
         val message = when (failure.errorCode) {
             GatewayErrorCode.RATE_LIMITED -> "Too many requests, wait a moment."
             GatewayErrorCode.VEHICLE_ASLEEP -> "Car is asleep. Confirm again to wake and retry."
             GatewayErrorCode.HOMELINK_UNAVAILABLE -> "HomeLink isn't available right now."
+            GatewayErrorCode.FRUNK_UNAVAILABLE -> "Frunk isn't available right now."
             GatewayErrorCode.UPSTREAM_ERROR -> "Car or gateway error, try again."
             GatewayErrorCode.COMMAND_NOT_ALLOWED -> "That command is not allowed."
             else -> when (failure.kind) {

@@ -100,10 +100,12 @@ class GatewayContractTest {
                 "rate_limited",
                 "vehicle_asleep",
                 "homelink_unavailable",
+                "frunk_unavailable",
                 "upstream_error",
             ),
             GatewayErrorCode.entries.map { it.wireValue }.toSet(),
         )
+        assertEquals(GatewayErrorCode.FRUNK_UNAVAILABLE, GatewayErrorCode.fromWireValue("frunk_unavailable"))
     }
 
     @Test

@@ -169,6 +169,109 @@ class DashboardViewModelTest {
     }
 
     @Test
+    fun frunkMapsUnavailableAsleepAndUpstreamErrors() = runTest {
+        val gateway = FakeGatewayApi()
+        val viewModel = viewModel(gateway = gateway, scope = viewModelScope())
+        advanceUntilIdle()
+
+        val cases = listOf(
+            Triple(409, GatewayErrorCode.FRUNK_UNAVAILABLE, "Frunk isn't available right now."),
+            Triple(409, GatewayErrorCode.VEHICLE_ASLEEP, "Car is asleep."),
+            Triple(502, GatewayErrorCode.UPSTREAM_ERROR, "Couldn't reach the car."),
+            Triple(403, GatewayErrorCode.COMMAND_NOT_ALLOWED, "Frunk isn't enabled on the gateway yet."),
+        )
+        for ((status, code, expected) in cases) {
+            gateway.commandResult = GatewayResult.Failure(
+                GatewayFailureKind.GATEWAY_ERROR,
+                "generic gateway message",
+                httpStatus = status,
+                errorCode = code,
+            )
+            viewModel.onFrunk()
+            viewModel.confirmPendingHold()
+            advanceUntilIdle()
+
+            assertEquals(CommandAction.FRUNK_OPEN, gateway.lastAction)
+            assertEquals(expected, viewModel.state.value.banner)
+            assertFalse(viewModel.state.value.revoked)
+            assertFalse(viewModel.state.value.cachedStatus?.frunkOpen == true)
+        }
+        assertEquals(cases.size, gateway.commandCalls)
+    }
+
+    @Test
+    fun frunkAlreadyOpenResponseIsSuccess() = runTest {
+        val keys = FakeWatchKeyManager().also { it.generateKey() }
+        val store = InMemoryEnrollmentStore()
+        val scope = viewModelScope()
+        val response = CommandResponse(
+            true, "frunk_open", "req_frunk", wokeCar = false, executedAt = "2026-12-26T17:50:05Z",
+        )
+        val gateway = FakeGatewayApi(commandResult = GatewayResult.Success(response, 200))
+        val executor = VehicleCommandExecutor(
+            deviceSecurity = FakeDeviceSecurity(),
+            keyManager = keys,
+            enrollmentStore = store,
+            statusCache = InMemoryStatusCache(),
+            gatewayProvider = { gateway },
+            wipeLocalEnrollment = { store.clear() },
+            keystoreDispatcher = (scope.coroutineContext[kotlin.coroutines.ContinuationInterceptor] as kotlinx.coroutines.CoroutineDispatcher),
+        )
+
+        val outcome = executor.execute(CommandAction.FRUNK_OPEN)
+        assertTrue(outcome is CommandOutcome.Success)
+        assertEquals(response, (outcome as CommandOutcome.Success).response)
+        assertEquals("Frunk open command sent.", outcome.message)
+
+        val viewModel = viewModel(gateway = gateway, scope = scope)
+        advanceUntilIdle()
+        viewModel.onFrunk()
+        viewModel.confirmPendingHold()
+        advanceUntilIdle()
+        assertEquals("Frunk open command sent.", viewModel.state.value.banner)
+        assertEquals(true, viewModel.state.value.cachedStatus?.frunkOpen)
+    }
+
+    @Test
+    fun frunkAsleepKeepsAsleepFlagAndForbiddenKeepsExistingMessage() = runTest {
+        val keys = FakeWatchKeyManager().also { it.generateKey() }
+        val store = InMemoryEnrollmentStore()
+        val scope = viewModelScope()
+        val gateway = FakeGatewayApi(
+            commandResult = GatewayResult.Failure(
+                GatewayFailureKind.GATEWAY_ERROR,
+                "asleep",
+                httpStatus = 409,
+                errorCode = GatewayErrorCode.VEHICLE_ASLEEP,
+            ),
+        )
+        val executor = VehicleCommandExecutor(
+            deviceSecurity = FakeDeviceSecurity(),
+            keyManager = keys,
+            enrollmentStore = store,
+            statusCache = InMemoryStatusCache(),
+            gatewayProvider = { gateway },
+            wipeLocalEnrollment = { store.clear() },
+            keystoreDispatcher = (scope.coroutineContext[kotlin.coroutines.ContinuationInterceptor] as kotlinx.coroutines.CoroutineDispatcher),
+        )
+
+        assertEquals(
+            CommandOutcome.Failed(message = "Car is asleep.", asleep = true),
+            executor.execute(CommandAction.FRUNK_OPEN, allowWake = false),
+        )
+
+        gateway.commandResult = GatewayResult.Failure(
+            GatewayFailureKind.HTTP,
+            "Forbidden",
+            httpStatus = 403,
+        )
+        assertEquals(
+            CommandOutcome.Failed(message = "Frunk isn't enabled on the gateway yet."),
+            executor.execute(CommandAction.FRUNK_OPEN),
+        )
+    }
+
+    @Test
     fun backDismissesPendingConfirmationWithoutSending() = runTest {
         val gateway = FakeGatewayApi()
         val viewModel = viewModel(gateway = gateway, scope = viewModelScope())

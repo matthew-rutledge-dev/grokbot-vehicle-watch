@@ -67,4 +67,47 @@ class VoiceCommandParserTest {
         assertEquals(VoiceParseResult.Command(CommandAction.UNLOCK), VoiceCommandParser.parse("Please unlock."))
         assertEquals(VoiceParseResult.Command(CommandAction.GARAGE_HOMELINK), VoiceCommandParser.parse("HomeLink!"))
     }
+    @Test
+    fun rejectsClosingOrTogglingFrunk() {
+        val phrases = listOf(
+            "close the frunk",
+            "shut the frunk",
+            "toggle frunk",
+            "close frunk",
+            "close the front trunk",
+            "shut the front trunk",
+            "toggle front trunk",
+            "frunk close",
+            "CLOSE THE FRUNK!",
+            "frunk_close",
+            "frunk_toggle",
+        )
+        for (phrase in phrases) {
+            assertEquals(
+                phrase,
+                VoiceParseResult.Rejected("The frunk can only be opened."),
+                VoiceCommandParser.parse(phrase),
+            )
+        }
+    }
+
+    @Test
+    fun opensFrunkAndLeavesRearTrunkPhrasesUnchanged() {
+        for (phrase in listOf("open the frunk", "frunk", "front trunk")) {
+            assertEquals(phrase, VoiceParseResult.Command(CommandAction.FRUNK_OPEN), VoiceCommandParser.parse(phrase))
+        }
+        for (
+            phrase in listOf(
+                "open the rear trunk",
+                "close the rear trunk",
+                "close trunk",
+                "shut the trunk",
+                "toggle trunk",
+                "toggle the rear trunk",
+                "trunk",
+            )
+        ) {
+            assertEquals(phrase, VoiceParseResult.Command(CommandAction.TRUNK_TOGGLE), VoiceCommandParser.parse(phrase))
+        }
+    }
 }
