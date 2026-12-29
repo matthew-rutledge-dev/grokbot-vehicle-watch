@@ -66,7 +66,7 @@ python3 -m venv /tmp/mock-gateway-venv
 /tmp/mock-gateway-venv/bin/pytest tools/mock-gateway/test_server.py
 ```
 
-The suite generates real ECDSA P-256 keys, signs the Kotlin canonical string, and covers enrollment, signature verification, skew, replay, revocation, cached status, all seven allowlisted commands, and pairing expiry/lockout.
+The suite generates real ECDSA P-256 keys, signs the Kotlin canonical string, and covers enrollment, signature verification, skew, replay, revocation, cached status, all eight allowlisted commands, and pairing expiry/lockout.
 
 ## Watch or emulator testing
 

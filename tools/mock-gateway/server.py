@@ -52,6 +52,7 @@ COMMAND_ALLOWLIST = frozenset(
         "lock",
         "unlock",
         "trunk_toggle",
+        "garage_homelink",
     }
 )
 
@@ -595,6 +596,8 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                 vehicle.locked = False
             elif action == "trunk_toggle":
                 vehicle.trunk_open = not vehicle.trunk_open
+            elif action == "garage_homelink":
+                pass  # simulated HomeLink press
 
             vehicle.updated_at_epoch = now
             hits.append(now)
