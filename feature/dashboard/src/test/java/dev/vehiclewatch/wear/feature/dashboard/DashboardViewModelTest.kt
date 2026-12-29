@@ -32,6 +32,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -164,7 +165,8 @@ class DashboardViewModelTest {
         advanceUntilIdle()
 
         assertEquals(CommandAction.FRUNK_OPEN, gateway.lastAction)
-        assertNull(viewModel.state.value.pendingConfirmation)
+        assertNotNull(viewModel.state.value.pendingConfirmation)
+        assertTrue(viewModel.state.value.pendingConfirmation!!.finished)
         assertTrue(viewModel.state.value.banner!!.contains("gateway", ignoreCase = true))
     }
 
@@ -338,7 +340,8 @@ class DashboardViewModelTest {
         advanceUntilIdle()
         assertEquals(1, gateway.commandCalls)
         assertEquals(CommandAction.GARAGE_HOMELINK, gateway.lastAction)
-        assertNull(viewModel.state.value.pendingConfirmation)
+        assertNotNull(viewModel.state.value.pendingConfirmation)
+        assertTrue(viewModel.state.value.pendingConfirmation!!.finished)
     }
 
     @Test

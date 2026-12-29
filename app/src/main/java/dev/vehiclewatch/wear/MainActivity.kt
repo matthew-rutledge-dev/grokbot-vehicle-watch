@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
 import dev.vehiclewatch.wear.ui.VehicleWatchApp
 
@@ -21,13 +22,18 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Must be called before super.onCreate so the green splash (launcher glyph) is shown
+        // from the first frame instead of a blank window while the app starts.
+        installSplashScreen()
+        val createdAtMs = android.os.SystemClock.uptimeMillis()
         super.onCreate(savedInstanceState)
         container = VehicleWatchContainer(
             context = applicationContext,
             defaultGatewayBaseUrl = BuildConfig.DEFAULT_GATEWAY_BASE_URL,
             scope = lifecycleScope,
         )
-        requestRuntimePermissions()
+        // Permission prompts are deferred until after the first frame so they never delay launch.
+        window.decorView.post { requestRuntimePermissions() }
         setContent {
             VehicleWatchApp(
                 container = container,
@@ -37,6 +43,10 @@ class MainActivity : ComponentActivity() {
                 },
             )
         }
+        android.util.Log.i(
+            "VehicleWatch",
+            "startup_activity_created elapsed_ms=" + (android.os.SystemClock.uptimeMillis() - createdAtMs),
+        )
     }
 
     override fun onStart() {

@@ -119,19 +119,34 @@ fun ConfirmGuardOverlay(
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(modifier = Modifier.height(6.dp))
-            if (confirmGuardMode == ConfirmGuardMode.HOLD_TO_CONFIRM) {
+            if (pending.finished) {
+                // Command finished: stay on this confirmation screen and show the result until Back.
+                Text(
+                    text = pending.label,
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else if (inFlight) {
+                Text(
+                    text = "Sending…",
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else if (confirmGuardMode == ConfirmGuardMode.HOLD_TO_CONFIRM) {
                 HoldToConfirmButton(
                     label = pending.label,
                     onConfirmed = onConfirmHold,
                     onHoldCancelled = onHoldCancelled,
-                    enabled = !inFlight,
+                    enabled = true,
                 )
             } else {
                 TwoTapConfirmButton(
                     label = pending.label,
                     armed = pending.twoTapArmed,
                     onTap = onConfirmTwoTap,
-                    enabled = !inFlight,
+                    enabled = true,
                 )
             }
             if (!banner.isNullOrBlank()) {
