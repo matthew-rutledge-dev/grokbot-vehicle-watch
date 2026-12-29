@@ -37,6 +37,37 @@ jobs:
       - name: Placeholder hygiene scan
         run: bash scripts/placeholder-scan.sh
 
+      - name: Configure stable signing
+        env:
+          VW_KEYSTORE_B64: ${{ secrets.VW_KEYSTORE_B64 }}
+          VW_KEYSTORE_PASSWORD: ${{ secrets.VW_KEYSTORE_PASSWORD }}
+          VW_KEY_ALIAS: ${{ secrets.VW_KEY_ALIAS }}
+          VW_KEY_PASSWORD: ${{ secrets.VW_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${VW_KEYSTORE_B64:-}" ]; then
+            for name in VW_KEYSTORE_PASSWORD VW_KEY_ALIAS VW_KEY_PASSWORD; do
+              if [ -z "${!name:-}" ]; then
+                echo "::error::Missing signing secret: $name"
+                exit 1
+              fi
+            done
+            umask 077
+            printf '%s' "$VW_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/vehiclewatch.jks"
+            chmod 600 "$RUNNER_TEMP/vehiclewatch.jks"
+            {
+              echo "VW_KEYSTORE_PATH=$RUNNER_TEMP/vehiclewatch.jks"
+              for name in VW_KEYSTORE_PASSWORD VW_KEY_ALIAS VW_KEY_PASSWORD; do
+                delimiter="VW_EOF_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+                echo "$name<<$delimiter"
+                printf '%s\n' "${!name}"
+                echo "$delimiter"
+              done
+            } >> "$GITHUB_ENV"
+          else
+            echo "Stable signing key is not available; using default debug signing."
+          fi
+
       - name: Unit tests
         run: ./gradlew testDebugUnitTest :core:model:test --stacktrace
 
@@ -53,3 +84,7 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Remove signing keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/vehiclewatch.jks"

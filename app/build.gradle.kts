@@ -15,6 +15,35 @@ fun loadGatewayBaseUrl(): String {
         .ifEmpty { "https://watch-gateway.example.com" }
 }
 
+val signingNames = listOf(
+    "VW_KEYSTORE_PATH",
+    "VW_KEYSTORE_PASSWORD",
+    "VW_KEY_ALIAS",
+    "VW_KEY_PASSWORD",
+)
+
+// Environment variables take precedence over Gradle properties with the same names.
+val signingValues = signingNames.associateWith { name ->
+    providers.environmentVariable(name).orNull?.takeIf { it.isNotEmpty() }
+        ?: providers.gradleProperty(name).orNull?.takeIf { it.isNotEmpty() }
+}
+val missingSigningValues = signingNames.filter { signingValues[it] == null }
+val hasProjectSigning = missingSigningValues.isEmpty()
+
+if (!hasProjectSigning) {
+    if (missingSigningValues.size < signingNames.size) {
+        throw GradleException(
+            "Incomplete VehicleWatch signing configuration. Missing: " +
+                missingSigningValues.joinToString(", "),
+        )
+    }
+    logger.warn(
+        "WARNING: VehicleWatch project signing key is not configured; " +
+            "falling back to default debug signing. Such builds cannot update " +
+            "an installation signed with a different key.",
+    )
+}
+
 android {
     namespace = "dev.vehiclewatch.wear"
     compileSdk {
@@ -36,8 +65,26 @@ android {
         )
     }
 
+    signingConfigs {
+        if (hasProjectSigning) {
+            create("vehiclewatch") {
+                storeFile = rootProject.file(signingValues.getValue("VW_KEYSTORE_PATH")!!)
+                storePassword = signingValues.getValue("VW_KEYSTORE_PASSWORD")
+                keyAlias = signingValues.getValue("VW_KEY_ALIAS")
+                keyPassword = signingValues.getValue("VW_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
+        val selectedSigningConfig = signingConfigs.getByName(
+            if (hasProjectSigning) "vehiclewatch" else "debug",
+        )
+        debug {
+            signingConfig = selectedSigningConfig
+        }
         release {
+            signingConfig = selectedSigningConfig
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

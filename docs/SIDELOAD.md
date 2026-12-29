@@ -43,39 +43,45 @@ Output:
 app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Install that debug APK for day-to-day watch testing. Debug builds are signed with the local Android debug keystore, which is not committed.
+Install that debug APK for day-to-day watch testing.
+
+## App signing and updates
+
+CI artifacts and maintainer builds are signed with one stable project key. Install each new build over the previous one with `adb install -r` to preserve enrollment and the watch's Android Keystore key.
+
+The keystore and its passwords stay outside this repository. For a local build, export these environment variables (Gradle properties with the same names also work; environment variables take precedence):
+
+```bash
+export VW_KEYSTORE_PATH=/path/to/vehiclewatch.jks
+export VW_KEYSTORE_PASSWORD='<keystore-password>'
+export VW_KEY_ALIAS=vehiclewatch
+export VW_KEY_PASSWORD='<key-password>'
+./gradlew :app:assembleDebug
+```
+
+GitHub Actions reads the base64-encoded keystore from the `VW_KEYSTORE_B64` repository secret and the other values from `VW_KEYSTORE_PASSWORD`, `VW_KEY_ALIAS`, and `VW_KEY_PASSWORD`. If no project key is configured, as with forks, Gradle warns and uses the default debug keystore so contributors can still build.
+
+Switching between differently signed builds fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE` and requires uninstalling the existing app first. Uninstalling wipes the app's Android Keystore key and enrollment, so you must pair the watch again with a new pairing code. Both debug and release builds use the project key when it is configured.
 
 ## Release signing setup
 
-Release artifacts must be signed with a keystore that stays off this repository. Create a local keystore once:
+With the project signing configuration above, both debug and release APKs are signed by the same key:
+
+```bash
+./gradlew :app:assembleRelease
+"$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk
+```
+
+If you need to distribute your own fork, create a separate keystore and supply it through the same variables. Reuse that keystore for all later builds of your fork:
 
 ```bash
 keytool -genkeypair -v \
-  -keystore "$HOME/vehiclewatch-release.jks" \
+  -storetype JKS -keystore "$HOME/vehiclewatch-release.jks" \
   -alias vehiclewatch \
-  -keyalg RSA -keysize 4096 -validity 10000
+  -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=VehicleWatch Dev"
 ```
 
-Store the keystore and passwords outside the git tree. `*.jks`, `*.keystore`, and `keystore.properties` are gitignored.
-
-The Gradle `release` build type currently produces an unsigned APK unless you add a local `signingConfigs` block on your machine. Two supported options:
-
-1. Android Studio: **Build > Generate Signed App Bundle / APK**, choose the local keystore, and export a release APK.
-2. Command line, after `./gradlew :app:assembleRelease`:
-
-   ```bash
-   "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign \
-     --ks "$HOME/vehiclewatch-release.jks" \
-     --ks-key-alias vehiclewatch \
-     --out app-release-signed.apk \
-     app/build/outputs/apk/release/app-release-unsigned.apk
-   ```
-
-Verify the signature:
-
-```bash
-"$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs app-release-signed.apk
-```
+Store the keystore and passwords outside the git tree. `*.jks`, `*.keystore`, `keystore.properties`, and `signing.env` are gitignored.
 
 Do not copy the keystore, passwords, or signed artifacts that contain personal paths into the repository.
 
