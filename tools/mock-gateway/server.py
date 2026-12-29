@@ -55,8 +55,35 @@ COMMAND_ALLOWLIST = frozenset(
         "trunk_toggle",
         "garage_homelink",
         "frunk_open",
+        "flash_lights",
+        "honk_horn",
+        "charge_port_open",
+        "charge_port_close",
+        "charge_start",
+        "charge_stop",
+        "sentry_on",
+        "sentry_off",
+        "windows_vent",
+        "windows_close",
+        "seat_heat_driver",
+        "steering_wheel_heat_on",
+        "steering_wheel_heat_off",
     }
 )
+
+EXTRA_CONTROLS = {'flash_lights': ('press', 'flash_lights', 'Flash lights'),
+ 'honk_horn': ('press', 'honk_horn', 'Horn'),
+ 'charge_port_open': ('open_cover', 'charge_port', 'Charge port'),
+ 'charge_port_close': ('close_cover', 'charge_port', 'Charge port'),
+ 'charge_start': ('turn_on', 'charge', 'Charging'),
+ 'charge_stop': ('turn_off', 'charge', 'Charging'),
+ 'sentry_on': ('turn_on', 'sentry', 'Sentry mode'),
+ 'sentry_off': ('turn_off', 'sentry', 'Sentry mode'),
+ 'windows_vent': ('open_cover', 'windows', 'Windows'),
+ 'windows_close': ('close_cover', 'windows', 'Windows'),
+ 'seat_heat_driver': ('select_option', 'seat_heat', 'Driver seat heater'),
+ 'steering_wheel_heat_on': ('turn_on', 'steering_wheel_heat', 'Steering wheel heater'),
+ 'steering_wheel_heat_off': ('turn_off', 'steering_wheel_heat', 'Steering wheel heater')}
 
 HEADER_DEVICE = "X-Watch-Device"
 HEADER_TIMESTAMP = "X-Watch-Timestamp"
@@ -204,6 +231,8 @@ class VehicleState:
     frunk_open: bool = False
     homelink_available: bool = True
     frunk_available: bool = True
+    controls: dict = field(default_factory=dict)
+    unavailable_controls: set = field(default_factory=set)
     cabin_setpoint_c: float = TEMP_C_DEFAULT
 
 
@@ -543,6 +572,11 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                 request_id,
             )
             return
+        if action == "seat_heat_driver":
+            level = payload.get("level")
+            if type(level) is not int or not 0 <= level <= 3:
+                self._send_error_json(400, "upstream_error", "level must be an integer from 0 to 3.", request_id)
+                return
         try:
             temp_c = clamp_temp_c(payload.get("temp_c")) if action == "climate_on" else None
         except ValueError:
@@ -614,6 +648,19 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                     self._send_error_json(409, "frunk_unavailable", "Frunk is unavailable.", request_id)
                     return
                 vehicle.frunk_open = True
+            elif action in EXTRA_CONTROLS:
+                service, family, label = EXTRA_CONTROLS[action]
+                if family in vehicle.unavailable_controls:
+                    self._send_error_json(409, family + "_unavailable", label + " is unavailable.", request_id)
+                    return
+                if action in ("flash_lights", "honk_horn"):
+                    vehicle.controls[action] = vehicle.controls.get(action, 0) + 1
+                elif action == "seat_heat_driver":
+                    vehicle.controls[action] = payload["level"]
+                elif action in ("sentry_on", "sentry_off"):
+                    vehicle.sentry_on = action == "sentry_on"
+                else:
+                    vehicle.controls[family] = service in ("open_cover", "turn_on")
 
             vehicle.updated_at_epoch = now
             hits.append(now)
@@ -669,6 +716,26 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                     {"ok": True, "homelink_available": state.vehicle.homelink_available},
                     request_id,
                 )
+                return
+            if path == "/admin/controls" and self.command == "POST":
+                family = payload.get("family") if isinstance(payload, dict) else None
+                families = {c[1] for c in EXTRA_CONTROLS.values()}
+                if not isinstance(family, str) or family not in families:
+                    self._send_error_json(400, "upstream_error", "Unknown control family.", request_id)
+                    return
+                unavailable = family in state.vehicle.unavailable_controls
+                if "available" in payload:
+                    if not isinstance(payload["available"], bool):
+                        self._send_error_json(400, "upstream_error", "available must be a boolean.", request_id)
+                        return
+                    unavailable = not payload["available"]
+                else:
+                    unavailable = not unavailable
+                if unavailable:
+                    state.vehicle.unavailable_controls.add(family)
+                else:
+                    state.vehicle.unavailable_controls.discard(family)
+                self._send_json(200, {"ok": True, "family": family, "available": not unavailable}, request_id)
                 return
             if path == "/admin/revoke" and self.command == "POST":
                 device_id = str(payload.get("device_id") or "")

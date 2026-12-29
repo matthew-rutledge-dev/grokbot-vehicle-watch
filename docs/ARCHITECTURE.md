@@ -85,7 +85,7 @@ Empty-body SHA-256 = `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b78
 
   Rate limit: 30/min per device.
 
-- `POST /v1/commands/{action}` (signed). Allowlist: `climate_on`, `climate_off`, `defrost_on`, `defrost_off`, `lock`, `unlock`, `trunk_toggle` (rear trunk only), `garage_homelink`, `frunk_open` (open only). Anything else → `403 command_not_allowed`.
+- `POST /v1/commands/{action}` (signed). Allowlist: `climate_on`, `climate_off`, `defrost_on`, `defrost_off`, `lock`, `unlock`, `trunk_toggle` (rear trunk only), `garage_homelink`, `frunk_open` (open only), `flash_lights`, `honk_horn`, `charge_port_open`, `charge_port_close`, `charge_start`, `charge_stop`, `sentry_on`, `sentry_off`, `windows_vent`, `windows_close`, `seat_heat_driver`, `steering_wheel_heat_on`, `steering_wheel_heat_off`. Anything else → `403 command_not_allowed`.
 
   Body: `{"allow_wake": true, "idempotency_key": "<uuid>"}`, plus optional `"temp_c": 20.5` on `climate_on` (server clamps to 15.0–28.0, default 20.5).
 

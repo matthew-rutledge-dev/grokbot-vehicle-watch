@@ -56,6 +56,10 @@ curl -sS http://127.0.0.1:8787/admin/state
 
 After `device_revoked`, signed calls from that watch fail with `401 {"ok":false,"error":"device_revoked"}`. After setting `asleep` to true, `POST /v1/commands/{action}` with `"allow_wake": false` returns `409 vehicle_asleep`.
 
+### Additional control availability
+
+`POST /admin/controls` with `{"family": "windows", "available": false}` makes the corresponding commands return `409 windows_unavailable`. Omit `available` to toggle the state. Families: `flash_lights`, `honk_horn`, `charge_port`, `charge`, `sentry`, `windows`, `seat_heat`, `steering_wheel_heat`.
+
 ## Tests
 
 From the repository root:
@@ -66,7 +70,7 @@ python3 -m venv /tmp/mock-gateway-venv
 /tmp/mock-gateway-venv/bin/pytest tools/mock-gateway/test_server.py
 ```
 
-The suite generates real ECDSA P-256 keys, signs the Kotlin canonical string, and covers enrollment, signature verification, skew, replay, revocation, cached status, all nine allowlisted commands, and pairing expiry/lockout.
+The suite generates real ECDSA P-256 keys, signs the Kotlin canonical string, and covers enrollment, signature verification, skew, replay, revocation, cached status, all twenty-two allowlisted commands, and pairing expiry/lockout.
 
 ## Watch or emulator testing
 
