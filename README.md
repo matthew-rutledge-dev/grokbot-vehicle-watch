@@ -54,6 +54,19 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full Option B design an
 
    Debug APK: `app/build/outputs/apk/debug/app-debug.apk`
 
+## Tile and watch-face complication
+
+Both surfaces read only the status cached on the watch. Rendering them never contacts the gateway
+or wakes the car. They refresh when the cached status or enrollment changes, and every 15 minutes
+to update the displayed age.
+
+- **Tile:** On Pixel Watch, swipe to any tile, touch and hold it, tap **Add**, and select
+  **VehicleWatch**. The tile shows battery, lock state, inside temperature, and cache age. **Lock**
+  sends a signed lock command; **Open**, or tapping elsewhere, opens the app. Unlock and trunk are
+  available only through the confirmation flow inside the app.
+- **Complication:** Touch and hold the watch face, tap **Edit**, swipe to the complications page,
+  tap a slot, and choose **Vehicle battery**.
+
 ## Placeholder configuration
 
 This public repository contains placeholders only. Do not commit:

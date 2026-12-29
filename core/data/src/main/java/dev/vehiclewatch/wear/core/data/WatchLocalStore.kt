@@ -11,10 +11,20 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.vehiclewatch.wear.core.model.GatewayJson
 import dev.vehiclewatch.wear.core.model.StatusResponse
+import android.util.Log
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 
 private val Context.vehicleWatchDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "vehicle_watch_local",
+)
+
+/** Consistent local snapshot for tiles and complications. */
+data class GlanceSnapshot(
+    val enrolled: Boolean,
+    val status: StatusResponse?,
+    val cachedAtEpochMs: Long? = null,
 )
 
 /**
@@ -24,8 +34,59 @@ private val Context.vehicleWatchDataStore: DataStore<Preferences> by preferences
  */
 class DataStoreWatchLocalStore(
     private val dataStore: DataStore<Preferences>,
+    private val onGlanceChanged: (suspend () -> Unit)? = null,
 ) {
-    constructor(context: Context) : this(context.applicationContext.vehicleWatchDataStore)
+    constructor(
+        context: Context,
+        onGlanceChanged: (suspend () -> Unit)? = null,
+    ) : this(context.applicationContext.vehicleWatchDataStore, onGlanceChanged)
+
+    private suspend fun editGlance(transform: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
+        var changed = false
+        dataStore.edit { prefs ->
+            val before = GLANCE_KEYS.map { prefs[it] }
+            transform(prefs)
+            changed = before != GLANCE_KEYS.map { prefs[it] }
+        }
+        if (changed && onGlanceChanged != null) {
+            withContext(NonCancellable) {
+                try {
+                    onGlanceChanged.invoke()
+                } catch (e: Exception) {
+                    Log.w("VehicleWatchGlance", "Unable to refresh tile or complication (" + e.javaClass.simpleName + ")")
+                }
+            }
+        }
+    }
+
+    suspend fun readGlance(): GlanceSnapshot {
+        val prefs = dataStore.data.first()
+        val enrolled = prefs[KEY_GATEWAY_BASE_URL] != null &&
+            prefs[KEY_DEVICE_ID] != null &&
+            prefs[KEY_VEHICLE_ALIAS] != null &&
+            prefs[KEY_ENROLLED_AT] != null
+        if (!enrolled) return GlanceSnapshot(enrolled = false, status = null)
+        val status = prefs[KEY_CACHED_STATUS]?.let { raw ->
+            runCatching { GatewayJson.decodeFromString(StatusResponse.serializer(), raw) }.getOrNull()
+        }
+        return GlanceSnapshot(true, status, prefs[KEY_CACHED_STATUS_AT])
+    }
+
+    /** Marks the cached vehicle locked without restoring data that was wiped by unpairing. */
+    suspend fun markCachedLocked() {
+        editGlance { prefs ->
+            val raw = prefs[KEY_CACHED_STATUS]
+            if (raw != null && prefs[KEY_DEVICE_ID] != null) {
+                val status = runCatching {
+                    GatewayJson.decodeFromString(StatusResponse.serializer(), raw)
+                }.getOrNull()
+                if (status != null) {
+                    prefs[KEY_CACHED_STATUS] =
+                        GatewayJson.encodeToString(StatusResponse.serializer(), status.copy(locked = true))
+                }
+            }
+        }
+    }
 
     suspend fun readEnrollment(): EnrollmentMetadata? {
         val prefs = dataStore.data.first()
@@ -42,7 +103,7 @@ class DataStoreWatchLocalStore(
     }
 
     suspend fun saveEnrollment(metadata: EnrollmentMetadata) {
-        dataStore.edit { prefs ->
+        editGlance { prefs ->
             prefs[KEY_GATEWAY_BASE_URL] = metadata.gatewayBaseUrl
             prefs[KEY_DEVICE_ID] = metadata.deviceId
             prefs[KEY_VEHICLE_ALIAS] = metadata.vehicleAlias
@@ -58,8 +119,18 @@ class DataStoreWatchLocalStore(
     }
 
     suspend fun writeStatus(status: StatusResponse) {
-        dataStore.edit { prefs ->
+        editGlance { prefs ->
+            val previous = prefs[KEY_CACHED_STATUS]?.let { raw ->
+                runCatching { GatewayJson.decodeFromString(StatusResponse.serializer(), raw) }.getOrNull()
+            }
+            // Optimistic command updates rewrite the same snapshot; keep its original age.
+            val sameSnapshot = previous != null &&
+                previous.updatedAt == status.updatedAt &&
+                previous.staleSeconds == status.staleSeconds
             prefs[KEY_CACHED_STATUS] = GatewayJson.encodeToString(StatusResponse.serializer(), status)
+            if (!sameSnapshot || prefs[KEY_CACHED_STATUS_AT] == null) {
+                prefs[KEY_CACHED_STATUS_AT] = System.currentTimeMillis()
+            }
         }
     }
 
@@ -130,12 +201,13 @@ class DataStoreWatchLocalStore(
 
     /** Wipes enrollment, cached status, and parking fallback after revoke or unpair. */
     suspend fun clearEnrollment() {
-        dataStore.edit { prefs ->
+        editGlance { prefs ->
             prefs.remove(KEY_GATEWAY_BASE_URL)
             prefs.remove(KEY_DEVICE_ID)
             prefs.remove(KEY_VEHICLE_ALIAS)
             prefs.remove(KEY_ENROLLED_AT)
             prefs.remove(KEY_CACHED_STATUS)
+            prefs.remove(KEY_CACHED_STATUS_AT)
             prefs.remove(KEY_PARKING_LAT)
             prefs.remove(KEY_PARKING_LON)
             prefs.remove(KEY_PARKING_RECORDED_AT)
@@ -182,6 +254,10 @@ class DataStoreWatchLocalStore(
         private val KEY_VEHICLE_ALIAS = stringPreferencesKey("vehicle_alias")
         private val KEY_ENROLLED_AT = stringPreferencesKey("enrolled_at")
         private val KEY_CACHED_STATUS = stringPreferencesKey("cached_status_json")
+        private val KEY_CACHED_STATUS_AT = longPreferencesKey("cached_status_at_epoch_ms")
+        private val GLANCE_KEYS: List<Preferences.Key<*>> = listOf(
+            KEY_GATEWAY_BASE_URL, KEY_DEVICE_ID, KEY_VEHICLE_ALIAS, KEY_ENROLLED_AT, KEY_CACHED_STATUS,
+        )
         private val KEY_PARKING_LAT = doublePreferencesKey("parking_lat")
         private val KEY_PARKING_LON = doublePreferencesKey("parking_lon")
         private val KEY_PARKING_RECORDED_AT = longPreferencesKey("parking_recorded_at_epoch_ms")
@@ -200,6 +276,10 @@ class DataStoreWatchLocalStore(
 class WatchLocalRepository(
     private val store: DataStoreWatchLocalStore,
 ) {
+    suspend fun readGlance(): GlanceSnapshot = store.readGlance()
+
+    suspend fun markCachedLocked() = store.markCachedLocked()
+
     val enrollment: EnrollmentStore = object : EnrollmentStore {
         override suspend fun read(): EnrollmentMetadata? = store.readEnrollment()
         override suspend fun saveEnrollment(metadata: EnrollmentMetadata) {

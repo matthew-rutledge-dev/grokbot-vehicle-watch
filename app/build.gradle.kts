@@ -132,6 +132,12 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.fragment)
     implementation(libs.androidx.wear)
+    implementation(libs.androidx.wear.tiles)
+    implementation(libs.androidx.wear.protolayout)
+    implementation(libs.androidx.wear.complications.data)
+    implementation(libs.androidx.wear.complications.data.source)
+    implementation(libs.androidx.wear.complications.data.source.ktx)
+    implementation(libs.androidx.concurrent.futures)
 
     val composeBom = platform(libs.androidx.compose.bom)
     implementation(composeBom)

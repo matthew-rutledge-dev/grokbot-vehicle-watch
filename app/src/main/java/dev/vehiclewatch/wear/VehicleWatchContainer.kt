@@ -35,7 +35,11 @@ class VehicleWatchContainer(
     private val appContext = context.applicationContext
     val deviceSecurity: DeviceSecurity = AndroidDeviceSecurity(appContext)
     val keyManager: WatchKeyManager = AndroidKeyStoreWatchKeyManager(deviceSecurity)
-    val localRepository = WatchLocalRepository(DataStoreWatchLocalStore(appContext))
+    val localRepository = WatchLocalRepository(
+        DataStoreWatchLocalStore(appContext) {
+            dev.vehiclewatch.wear.glance.GlanceUpdater.requestUpdate(appContext)
+        },
+    )
     val locationSource: WatchLocationSource = AndroidWatchLocationSource(appContext)
     val proximityMonitor = DefaultProximityMonitor.create(
         context = appContext,

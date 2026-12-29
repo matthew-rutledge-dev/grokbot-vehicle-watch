@@ -49,6 +49,9 @@ class DefaultProximityMonitor(
         scope.launch(Dispatchers.Default) {
             for (start in commands) {
                 runCatching { if (start) repository.start() else repository.stop() }
+                    .onFailure { error ->
+                        BleScanLog.warn(if (start) "start" else "stop", error)
+                    }
             }
         }
     }
