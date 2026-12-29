@@ -13,6 +13,7 @@ import base64
 import hashlib
 import binascii
 import json
+import os
 import re
 import secrets
 import ssl
@@ -200,6 +201,7 @@ class VehicleState:
     sentry_on: bool = True
     trunk_open: bool = False
     frunk_open: bool = False
+    homelink_available: bool = True
     cabin_setpoint_c: float = TEMP_C_DEFAULT
 
 
@@ -597,7 +599,14 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
             elif action == "trunk_toggle":
                 vehicle.trunk_open = not vehicle.trunk_open
             elif action == "garage_homelink":
-                pass  # simulated HomeLink press
+                if not vehicle.homelink_available:
+                    self._send_error_json(
+                        409,
+                        "homelink_unavailable",
+                        "HomeLink is unavailable right now.",
+                        request_id,
+                    )
+                    return
 
             vehicle.updated_at_epoch = now
             hits.append(now)
@@ -642,6 +651,17 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                 else:
                     state.vehicle.asleep = not state.vehicle.asleep
                 self._send_json(200, {"ok": True, "asleep": state.vehicle.asleep}, request_id)
+                return
+            if path == "/admin/homelink" and self.command == "POST":
+                if "available" in payload:
+                    state.vehicle.homelink_available = bool(payload["available"])
+                else:
+                    state.vehicle.homelink_available = not state.vehicle.homelink_available
+                self._send_json(
+                    200,
+                    {"ok": True, "homelink_available": state.vehicle.homelink_available},
+                    request_id,
+                )
                 return
             if path == "/admin/revoke" and self.command == "POST":
                 device_id = str(payload.get("device_id") or "")
@@ -719,8 +739,12 @@ def build_server(
     pairing_code: str | None = None,
     pairing_ttl_seconds: int = PAIRING_TTL_SECONDS,
     clock: Callable[[], float] | None = None,
+    homelink_unavailable: bool | None = None,
 ) -> GatewayHTTPServer:
     state = GatewayState(clock=clock or time.time, pairing_ttl_seconds=pairing_ttl_seconds)
+    if homelink_unavailable is None:
+        homelink_unavailable = os.environ.get("MOCK_HOMELINK_UNAVAILABLE", "").lower() in {"1", "true", "yes"}
+    state.vehicle.homelink_available = not homelink_unavailable
     state.vehicle.updated_at_epoch = state.now()
     state.issue_pairing_code(pairing_code)
     return GatewayHTTPServer((host, port), state)
@@ -731,6 +755,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8787, help="Bind port (default: 8787)")
     parser.add_argument("--pairing-code", default=None, help="Optional fixed pairing code")
+    parser.add_argument(
+        "--homelink-unavailable",
+        action="store_true",
+        default=None,
+        help="Return 409 homelink_unavailable for garage_homelink (or set MOCK_HOMELINK_UNAVAILABLE=1)",
+    )
     parser.add_argument(
         "--pairing-ttl",
         type=int,
@@ -754,6 +784,7 @@ def main(argv: list[str] | None = None) -> None:
         port=args.port,
         pairing_code=args.pairing_code,
         pairing_ttl_seconds=args.pairing_ttl,
+        homelink_unavailable=True if args.homelink_unavailable else None,
     )
     if args.asleep:
         server.state.vehicle.asleep = True
