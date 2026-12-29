@@ -9,13 +9,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.Button
-import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
-import dev.vehiclewatch.wear.core.data.ConfirmGuardMode
-import dev.vehiclewatch.wear.feature.dashboard.HoldToConfirmButton
-import dev.vehiclewatch.wear.feature.dashboard.TwoTapConfirmButton
+import dev.vehiclewatch.wear.feature.dashboard.ConfirmGuardOverlay
 
 @Composable
 fun VoiceScreen(
@@ -24,6 +21,22 @@ fun VoiceScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val pending = state.pendingConfirmation
+    if (pending != null) {
+        ConfirmGuardOverlay(
+            pending = pending,
+            confirmGuardMode = state.confirmGuardMode,
+            inFlight = state.inFlight,
+            banner = state.banner,
+            onConfirmHold = viewModel::confirmPendingHold,
+            onHoldCancelled = viewModel::onPendingHoldCancelled,
+            onConfirmTwoTap = viewModel::confirmPendingTwoTap,
+            onCancel = viewModel::cancelPending,
+            modifier = modifier,
+        )
+        return
+    }
+
     val scrollState = rememberTransformingLazyColumnState()
     ScreenScaffold(scrollState = scrollState, modifier = modifier) { contentPadding ->
         TransformingLazyColumn(
@@ -61,36 +74,6 @@ fun VoiceScreen(
             state.transcript?.let { transcript ->
                 item {
                     Text(text = transcript, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                }
-            }
-            state.pendingConfirmation?.let { pending ->
-                item {
-                    Text(
-                        text = "Confirm ${pending.label} on watch",
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                item {
-                    if (state.confirmGuardMode == ConfirmGuardMode.HOLD_TO_CONFIRM) {
-                        HoldToConfirmButton(
-                            label = pending.label,
-                            onConfirmed = viewModel::confirmPendingHold,
-                            enabled = !state.inFlight,
-                        )
-                    } else {
-                        TwoTapConfirmButton(
-                            label = pending.label,
-                            armed = pending.twoTapArmed,
-                            onTap = viewModel::confirmPendingTwoTap,
-                            enabled = !state.inFlight,
-                        )
-                    }
-                }
-                item {
-                    FilledTonalButton(onClick = viewModel::cancelPending, modifier = Modifier.fillMaxWidth()) {
-                        Text("Cancel")
-                    }
                 }
             }
             state.banner?.let { banner ->

@@ -12,6 +12,11 @@ class VoiceCommandParserTest {
         assertEquals(VoiceParseResult.Command(CommandAction.UNLOCK), VoiceCommandParser.parse("unlock"))
         assertEquals(VoiceParseResult.Command(CommandAction.TRUNK_TOGGLE), VoiceCommandParser.parse("open trunk"))
         assertEquals(VoiceParseResult.Command(CommandAction.TRUNK_TOGGLE), VoiceCommandParser.parse("rear trunk"))
+        assertEquals(VoiceParseResult.Command(CommandAction.GARAGE_HOMELINK), VoiceCommandParser.parse("open the garage"))
+        assertEquals(VoiceParseResult.Command(CommandAction.GARAGE_HOMELINK), VoiceCommandParser.parse("close the garage"))
+        assertEquals(VoiceParseResult.Command(CommandAction.GARAGE_HOMELINK), VoiceCommandParser.parse("garage door"))
+        assertEquals(VoiceParseResult.Command(CommandAction.GARAGE_HOMELINK), VoiceCommandParser.parse("trigger garage"))
+        assertEquals(VoiceParseResult.Command(CommandAction.GARAGE_HOMELINK), VoiceCommandParser.parse("homelink"))
         assertEquals(VoiceParseResult.Command(CommandAction.CLIMATE_ON), VoiceCommandParser.parse("preheat"))
         assertEquals(VoiceParseResult.Command(CommandAction.CLIMATE_ON), VoiceCommandParser.parse("climate on"))
         assertEquals(VoiceParseResult.Command(CommandAction.CLIMATE_OFF), VoiceCommandParser.parse("climate off"))
@@ -33,6 +38,7 @@ class VoiceCommandParserTest {
         assertTrue(VoiceCommandParser.parse("start the car") is VoiceParseResult.Rejected)
         assertTrue(VoiceCommandParser.parse("drive") is VoiceParseResult.Rejected)
         assertTrue(VoiceCommandParser.parse("lock and unlock") is VoiceParseResult.Rejected)
+        assertTrue(VoiceCommandParser.parse("unlock and open the garage") is VoiceParseResult.Rejected)
         assertTrue(VoiceCommandParser.parse("climate") is VoiceParseResult.Rejected)
         assertTrue(VoiceCommandParser.parse("") is VoiceParseResult.Rejected)
         assertTrue(VoiceCommandParser.parse("   ") is VoiceParseResult.Rejected)
@@ -55,5 +61,6 @@ class VoiceCommandParserTest {
     fun normalizesPunctuationAndCase() {
         assertEquals(VoiceParseResult.Command(CommandAction.LOCK), VoiceCommandParser.parse("LOCK!"))
         assertEquals(VoiceParseResult.Command(CommandAction.UNLOCK), VoiceCommandParser.parse("Please unlock."))
+        assertEquals(VoiceParseResult.Command(CommandAction.GARAGE_HOMELINK), VoiceCommandParser.parse("HomeLink!"))
     }
 }

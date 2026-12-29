@@ -10,6 +10,8 @@ import dev.vehiclewatch.wear.core.model.ProximityState
 import dev.vehiclewatch.wear.core.model.StatusResponse
 import dev.vehiclewatch.wear.core.proximity.ProximitySnapshot
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,6 +22,7 @@ enum class DashboardAction {
     LOCK,
     UNLOCK,
     REAR_TRUNK,
+    GARAGE,
     CACHED_STATUS,
     CLIMATE,
     DEFROST,
@@ -51,7 +54,12 @@ data class DashboardUiState(
     val lastIdempotencyKey: String? = null,
 ) {
     companion object {
-        val NEAR_PRIMARY = listOf(DashboardAction.LOCK, DashboardAction.UNLOCK, DashboardAction.REAR_TRUNK)
+        val NEAR_PRIMARY = listOf(
+            DashboardAction.LOCK,
+            DashboardAction.UNLOCK,
+            DashboardAction.REAR_TRUNK,
+            DashboardAction.GARAGE,
+        )
         val NEAR_QUICK = listOf(
             DashboardAction.CACHED_STATUS,
             DashboardAction.CLIMATE,
@@ -63,6 +71,7 @@ data class DashboardUiState(
         val AWAY_QUICK = listOf(
             DashboardAction.LOCK,
             DashboardAction.UNLOCK,
+            DashboardAction.GARAGE,
             DashboardAction.VOICE,
             DashboardAction.SETTINGS,
         )
@@ -76,9 +85,11 @@ class DashboardViewModel(
     private val executor: VehicleCommandExecutor,
     private val proximity: StateFlow<ProximitySnapshot>,
     private val scope: CoroutineScope,
+    private val twoTapTimeoutMs: Long = TWO_TAP_TIMEOUT_MS,
 ) {
     private val mutableState = MutableStateFlow(DashboardUiState())
     val state: StateFlow<DashboardUiState> = mutableState.asStateFlow()
+    private var twoTapTimeoutJob: Job? = null
 
     init {
         scope.launch {
@@ -123,6 +134,8 @@ class DashboardViewModel(
 
     fun onRearTrunk() = requestAction(CommandAction.TRUNK_TOGGLE, "Rear trunk")
 
+    fun onGarage() = requestAction(CommandAction.GARAGE_HOMELINK, "Garage")
+
     fun onClimateToggle() {
         val action = if (mutableState.value.climateOn) CommandAction.CLIMATE_OFF else CommandAction.CLIMATE_ON
         requestAction(action, "Climate")
@@ -135,47 +148,93 @@ class DashboardViewModel(
 
     fun confirmPendingHold() {
         val pending = mutableState.value.pendingConfirmation ?: return
+        twoTapTimeoutJob?.cancel()
+        twoTapTimeoutJob = null
+        VehicleWatchLog.info("guard_completed action=${pending.action.pathSegment} mode=hold")
         executeConfirmed(pending.action)
+    }
+
+    fun onPendingHoldCancelled() {
+        val pending = mutableState.value.pendingConfirmation ?: return
+        VehicleWatchLog.info("guard_cancelled action=${pending.action.pathSegment} reason=released_early")
+        mutableState.update {
+            it.copy(banner = "Hold longer to confirm ${pending.label}.")
+        }
     }
 
     fun confirmPendingTwoTap() {
         val pending = mutableState.value.pendingConfirmation ?: return
         if (!pending.twoTapArmed) {
+            VehicleWatchLog.info("guard_armed action=${pending.action.pathSegment} mode=two_tap")
             mutableState.update {
-                it.copy(pendingConfirmation = pending.copy(twoTapArmed = true), banner = "Tap again to confirm ${pending.label}.")
+                it.copy(
+                    pendingConfirmation = pending.copy(twoTapArmed = true),
+                    banner = "Tap again to confirm ${pending.label}.",
+                )
+            }
+            twoTapTimeoutJob?.cancel()
+            twoTapTimeoutJob = scope.launch {
+                delay(twoTapTimeoutMs)
+                val current = mutableState.value.pendingConfirmation
+                if (current != null && current.action == pending.action && current.twoTapArmed) {
+                    VehicleWatchLog.info("guard_cancelled action=${pending.action.pathSegment} reason=two_tap_timeout")
+                    mutableState.update {
+                        it.copy(
+                            pendingConfirmation = current.copy(twoTapArmed = false),
+                            banner = "${pending.label} confirmation timed out. Tap again.",
+                        )
+                    }
+                }
             }
             return
         }
+        twoTapTimeoutJob?.cancel()
+        twoTapTimeoutJob = null
+        VehicleWatchLog.info("guard_completed action=${pending.action.pathSegment} mode=two_tap")
         executeConfirmed(pending.action)
     }
 
     fun cancelPending() {
-        mutableState.update { it.copy(pendingConfirmation = null) }
+        twoTapTimeoutJob?.cancel()
+        twoTapTimeoutJob = null
+        val pending = mutableState.value.pendingConfirmation
+        if (pending != null) {
+            VehicleWatchLog.info("guard_cancelled action=${pending.action.pathSegment} reason=user_cancelled")
+        }
+        mutableState.update { it.copy(pendingConfirmation = null, banner = "Cancelled.") }
     }
 
     fun consumeRevoked(): Boolean = mutableState.value.revoked
 
     private fun requestAction(action: CommandAction, label: String) {
+        VehicleWatchLog.info("action_requested action=${action.pathSegment}")
         if (mutableState.value.inFlight || executor.isInFlight()) {
+            VehicleWatchLog.info("guard_cancelled action=${action.pathSegment} reason=busy")
             mutableState.update { it.copy(banner = "Command already in progress.") }
             return
         }
         if (!deviceSecurity.isDeviceSecure()) {
+            VehicleWatchLog.info("guard_cancelled action=${action.pathSegment} reason=wrist_lock_missing")
             mutableState.update { it.copy(banner = "Set a watch screen lock before sending commands.") }
             return
         }
         if (deviceSecurity.isDeviceLocked()) {
+            VehicleWatchLog.info("guard_cancelled action=${action.pathSegment} reason=watch_locked")
             mutableState.update { it.copy(banner = "Unlock the watch before sending commands.") }
             return
         }
         if (VehicleCommandExecutor.isHighRisk(action)) {
+            twoTapTimeoutJob?.cancel()
+            twoTapTimeoutJob = null
+            val mode = mutableState.value.confirmGuardMode
+            VehicleWatchLog.info("guard_armed action=${action.pathSegment} mode=${mode.name.lowercase()}")
             mutableState.update {
                 it.copy(
                     pendingConfirmation = PendingConfirmation(action, label),
                     banner = if (it.confirmGuardMode == ConfirmGuardMode.HOLD_TO_CONFIRM) {
                         "Hold to confirm $label."
                     } else {
-                        "Tap to confirm $label."
+                        "Tap twice to confirm $label."
                     },
                 )
             }
@@ -186,6 +245,7 @@ class DashboardViewModel(
 
     private fun executeConfirmed(action: CommandAction) {
         if (mutableState.value.inFlight || executor.isInFlight()) {
+            VehicleWatchLog.info("guard_cancelled action=${action.pathSegment} reason=busy")
             mutableState.update { it.copy(banner = "Command already in progress.") }
             return
         }
@@ -203,6 +263,7 @@ class DashboardViewModel(
                             CommandAction.DEFROST_ON -> status.copy(defrostOn = true)
                             CommandAction.DEFROST_OFF -> status.copy(defrostOn = false)
                             CommandAction.TRUNK_TOGGLE -> status.copy(trunkOpen = !status.trunkOpen)
+                            CommandAction.GARAGE_HOMELINK -> status
                         }
                     }
                     if (updated != null) statusCache.write(updated)

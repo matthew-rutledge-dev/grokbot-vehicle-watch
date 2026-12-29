@@ -61,10 +61,12 @@ class GatewayContractTest {
                 "lock",
                 "unlock",
                 "trunk_toggle",
+                "garage_homelink",
             ),
             CommandAction.ALLOWLIST,
         )
         assertEquals(CommandAction.TRUNK_TOGGLE, CommandAction.fromPathSegment("trunk_toggle"))
+        assertEquals(CommandAction.GARAGE_HOMELINK, CommandAction.fromPathSegment("garage_homelink"))
         assertNull(CommandAction.fromPathSegment("frunk_toggle"))
     }
 
@@ -95,6 +97,7 @@ class GatewayContractTest {
                 "command_not_allowed",
                 "rate_limited",
                 "vehicle_asleep",
+                "homelink_unavailable",
                 "upstream_error",
             ),
             GatewayErrorCode.entries.map { it.wireValue }.toSet(),

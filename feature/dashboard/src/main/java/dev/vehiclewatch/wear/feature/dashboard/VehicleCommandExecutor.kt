@@ -60,39 +60,60 @@ class VehicleCommandExecutor(
                 statusCache.write(result.value)
                 CommandOutcome.StatusSuccess(result.value, statusSummary(result.value))
             }
-            is GatewayResult.Failure -> mapFailure(result)
+            is GatewayResult.Failure -> mapFailure(result, action = null)
         }
     }
 
     suspend fun execute(action: CommandAction, allowWake: Boolean = true): CommandOutcome {
         if (!deviceSecurity.isDeviceSecure()) {
+            VehicleWatchLog.info("guard_blocked action=${action.pathSegment} reason=wrist_lock_missing")
             return CommandOutcome.BlockedWristLockMissing
         }
         if (deviceSecurity.isDeviceLocked()) {
+            VehicleWatchLog.info("guard_blocked action=${action.pathSegment} reason=watch_locked")
             return CommandOutcome.BlockedWatchLocked
         }
         if (!inFlight.compareAndSet(false, true)) {
+            VehicleWatchLog.info("guard_blocked action=${action.pathSegment} reason=busy")
             return CommandOutcome.DuplicateIgnored
         }
         return try {
             val gateway = gatewayProvider()
-                ?: return CommandOutcome.Failed("Watch is not enrolled.")
+            if (gateway == null) {
+                VehicleWatchLog.info("guard_blocked action=${action.pathSegment} reason=not_enrolled")
+                return CommandOutcome.Failed("Watch is not enrolled.")
+            }
             val request = CommandRequest(
                 allowWake = allowWake,
                 idempotencyKey = uuidFactory(),
             )
+            VehicleWatchLog.info("command_sending action=${action.pathSegment}")
             when (val result = gateway.command(action, request)) {
                 is GatewayResult.Success -> {
+                    VehicleWatchLog.info(
+                        "command_sent action=${action.pathSegment} request_id=${result.value.requestId} " +
+                            "status=ok woke_car=${result.value.wokeCar}",
+                    )
                     val woke = result.value.wokeCar
                     val base = successMessage(action)
                     val message = if (woke) "$base Car was woken." else base
                     CommandOutcome.Success(result.value, message)
                 }
-                is GatewayResult.Failure -> mapFailure(result)
+                is GatewayResult.Failure -> {
+                    VehicleWatchLog.info(
+                        "command_result action=${action.pathSegment} status=error " +
+                            "kind=${result.kind.name.lowercase()} " +
+                            "error_code=${result.errorCode?.wireValue ?: "none"} " +
+                            "http=${result.httpStatus ?: 0}",
+                    )
+                    mapFailure(result, action = action)
+                }
             }
         } catch (_: DeviceLockedException) {
+            VehicleWatchLog.info("guard_blocked action=${action.pathSegment} reason=device_locked_exception")
             CommandOutcome.BlockedWatchLocked
         } catch (_: WatchKeyUnavailableException) {
+            VehicleWatchLog.info("command_result action=${action.pathSegment} status=error error_code=key_unavailable")
             wipeEnrollment()
             CommandOutcome.Failed(
                 message = "Watch signing key is unavailable. Pair again.",
@@ -110,7 +131,10 @@ class VehicleCommandExecutor(
         statusCache.clear()
     }
 
-    private suspend fun mapFailure(failure: GatewayResult.Failure): CommandOutcome {
+    private suspend fun mapFailure(
+        failure: GatewayResult.Failure,
+        action: CommandAction?,
+    ): CommandOutcome {
         if (failure.errorCode == GatewayErrorCode.DEVICE_REVOKED || failure.httpStatus == 401) {
             wipeEnrollment()
             return CommandOutcome.Failed(
@@ -118,9 +142,25 @@ class VehicleCommandExecutor(
                 revoked = true,
             )
         }
+        if (action == CommandAction.GARAGE_HOMELINK) {
+            when (failure.errorCode) {
+                GatewayErrorCode.HOMELINK_UNAVAILABLE -> return CommandOutcome.Failed(
+                    message = "HomeLink isn't available right now.",
+                )
+                GatewayErrorCode.VEHICLE_ASLEEP -> return CommandOutcome.Failed(
+                    message = "Car is asleep.",
+                    asleep = true,
+                )
+                GatewayErrorCode.UPSTREAM_ERROR -> return CommandOutcome.Failed(
+                    message = "Car must be home and awake for HomeLink.",
+                )
+                else -> Unit
+            }
+        }
         val message = when (failure.errorCode) {
             GatewayErrorCode.RATE_LIMITED -> "Too many requests, wait a moment."
             GatewayErrorCode.VEHICLE_ASLEEP -> "Car is asleep. Confirm again to wake and retry."
+            GatewayErrorCode.HOMELINK_UNAVAILABLE -> "HomeLink isn't available right now."
             GatewayErrorCode.UPSTREAM_ERROR -> "Car or gateway error, try again."
             GatewayErrorCode.COMMAND_NOT_ALLOWED -> "That command is not allowed."
             else -> when (failure.kind) {
@@ -137,7 +177,9 @@ class VehicleCommandExecutor(
 
     companion object {
         fun isHighRisk(action: CommandAction): Boolean =
-            action == CommandAction.UNLOCK || action == CommandAction.TRUNK_TOGGLE
+            action == CommandAction.UNLOCK ||
+                action == CommandAction.TRUNK_TOGGLE ||
+                action == CommandAction.GARAGE_HOMELINK
 
         fun successMessage(action: CommandAction): String = when (action) {
             CommandAction.CLIMATE_ON -> "Climate on."
@@ -147,6 +189,7 @@ class VehicleCommandExecutor(
             CommandAction.LOCK -> "Car locked."
             CommandAction.UNLOCK -> "Car unlocked."
             CommandAction.TRUNK_TOGGLE -> "Rear trunk command sent."
+            CommandAction.GARAGE_HOMELINK -> "Garage HomeLink triggered."
         }
 
         fun statusSummary(status: StatusResponse): String {

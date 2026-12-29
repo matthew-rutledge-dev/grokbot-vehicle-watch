@@ -2,6 +2,7 @@ package dev.vehiclewatch.wear.feature.dashboard
 
 import dev.vehiclewatch.wear.core.crypto.DeviceSecurity
 import dev.vehiclewatch.wear.core.crypto.WatchKeyManager
+import dev.vehiclewatch.wear.core.data.ConfirmGuardMode
 import dev.vehiclewatch.wear.core.data.InMemoryEnrollmentStore
 import dev.vehiclewatch.wear.core.data.InMemoryStatusCache
 import dev.vehiclewatch.wear.core.data.InMemoryWatchPreferences
@@ -25,11 +26,13 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -43,11 +46,13 @@ class DashboardViewModelTest {
         val viewModel = viewModel(proximity = proximity, scope = viewModelScope())
         advanceUntilIdle()
         assertEquals(DashboardUiState.NEAR_PRIMARY, viewModel.state.value.primaryActions)
+        assertTrue(DashboardAction.GARAGE in viewModel.state.value.primaryActions)
         assertEquals(ProximityState.NEAR, viewModel.state.value.layout)
 
         proximity.value = ProximitySnapshot(ProximityState.AWAY, ProximitySource.BLE, 0.8f)
         advanceUntilIdle()
         assertEquals(DashboardUiState.AWAY_PRIMARY, viewModel.state.value.primaryActions)
+        assertTrue(DashboardAction.GARAGE in viewModel.state.value.quickActions)
         assertEquals(ProximityState.AWAY, viewModel.state.value.layout)
 
         viewModel.setOverride(ProximityOverride.NEAR)
@@ -68,7 +73,29 @@ class DashboardViewModelTest {
     }
 
     @Test
-    fun unlockAndTrunkRequireConfirmationGuard() = runTest {
+    fun lockDispatchesLockAndUnlockDispatchesUnlock() = runTest {
+        val gateway = FakeGatewayApi()
+        val viewModel = viewModel(gateway = gateway, scope = viewModelScope())
+        advanceUntilIdle()
+
+        viewModel.onLock()
+        advanceUntilIdle()
+        assertEquals(CommandAction.LOCK, gateway.lastAction)
+        assertEquals(1, gateway.commandCalls)
+
+        viewModel.onUnlock()
+        advanceUntilIdle()
+        assertEquals(CommandAction.UNLOCK, viewModel.state.value.pendingConfirmation?.action)
+        assertEquals(1, gateway.commandCalls)
+
+        viewModel.confirmPendingHold()
+        advanceUntilIdle()
+        assertEquals(CommandAction.UNLOCK, gateway.lastAction)
+        assertEquals(2, gateway.commandCalls)
+    }
+
+    @Test
+    fun unlockTrunkAndGarageRequireConfirmationGuard() = runTest {
         val gateway = FakeGatewayApi()
         val viewModel = viewModel(gateway = gateway, scope = viewModelScope())
         advanceUntilIdle()
@@ -87,9 +114,144 @@ class DashboardViewModelTest {
         viewModel.onRearTrunk()
         advanceUntilIdle()
         assertEquals(CommandAction.TRUNK_TOGGLE, viewModel.state.value.pendingConfirmation?.action)
+        assertEquals(commandsAfterInit + 1, gateway.commandCalls)
         viewModel.confirmPendingHold()
         advanceUntilIdle()
+        assertEquals(commandsAfterInit + 2, gateway.commandCalls)
         assertEquals(CommandAction.TRUNK_TOGGLE, gateway.lastAction)
+
+        viewModel.onGarage()
+        advanceUntilIdle()
+        assertEquals(CommandAction.GARAGE_HOMELINK, viewModel.state.value.pendingConfirmation?.action)
+        assertEquals(commandsAfterInit + 2, gateway.commandCalls)
+        viewModel.confirmPendingHold()
+        advanceUntilIdle()
+        assertEquals(commandsAfterInit + 3, gateway.commandCalls)
+        assertEquals(CommandAction.GARAGE_HOMELINK, gateway.lastAction)
+    }
+
+    @Test
+    fun earlyHoldCancelSendsNothingAndSurfacesMessage() = runTest {
+        val gateway = FakeGatewayApi()
+        val viewModel = viewModel(gateway = gateway, scope = viewModelScope())
+        advanceUntilIdle()
+
+        viewModel.onRearTrunk()
+        advanceUntilIdle()
+        viewModel.onPendingHoldCancelled()
+        advanceUntilIdle()
+
+        assertEquals(0, gateway.commandCalls)
+        assertEquals(CommandAction.TRUNK_TOGGLE, viewModel.state.value.pendingConfirmation?.action)
+        assertTrue(viewModel.state.value.banner!!.contains("Hold longer", ignoreCase = true))
+    }
+
+    @Test
+    fun twoTapModeNeedsTwoTapsAndTimesOutIfNotConfirmed() = runTest {
+        val gateway = FakeGatewayApi()
+        val prefs = InMemoryWatchPreferences().apply {
+            writeConfirmGuardMode(ConfirmGuardMode.TWO_TAP)
+        }
+        val viewModel = viewModel(gateway = gateway, preferences = prefs, scope = viewModelScope())
+        advanceUntilIdle()
+
+        viewModel.onGarage()
+        advanceUntilIdle()
+        assertEquals(CommandAction.GARAGE_HOMELINK, viewModel.state.value.pendingConfirmation?.action)
+        assertFalse(viewModel.state.value.pendingConfirmation!!.twoTapArmed)
+
+        // First tap arms, does not send.
+        viewModel.confirmPendingTwoTap()
+        assertEquals(0, gateway.commandCalls)
+        assertTrue(viewModel.state.value.pendingConfirmation!!.twoTapArmed)
+        assertTrue(viewModel.state.value.banner!!.contains("Tap again", ignoreCase = true))
+
+        // Waiting past timeout disarms without sending.
+        advanceTimeBy(TWO_TAP_TIMEOUT_MS + 100L)
+        advanceUntilIdle()
+        assertEquals(0, gateway.commandCalls)
+        assertFalse(viewModel.state.value.pendingConfirmation!!.twoTapArmed)
+        assertTrue(viewModel.state.value.banner!!.contains("timed out", ignoreCase = true))
+
+        // Re-arm and confirm with second tap within window.
+        viewModel.confirmPendingTwoTap()
+        assertTrue(viewModel.state.value.pendingConfirmation!!.twoTapArmed)
+        viewModel.confirmPendingTwoTap()
+        advanceUntilIdle()
+        assertEquals(1, gateway.commandCalls)
+        assertEquals(CommandAction.GARAGE_HOMELINK, gateway.lastAction)
+        assertNull(viewModel.state.value.pendingConfirmation)
+    }
+
+    @Test
+    fun blockedGuardsSurfaceVisibleMessages() = runTest {
+        val gateway = FakeGatewayApi()
+        val security = FakeDeviceSecurity(secure = false, locked = false)
+        val viewModel = viewModel(gateway = gateway, security = security, scope = viewModelScope())
+        advanceUntilIdle()
+
+        viewModel.onUnlock()
+        advanceUntilIdle()
+        assertEquals(0, gateway.commandCalls)
+        assertNull(viewModel.state.value.pendingConfirmation)
+        assertTrue(viewModel.state.value.banner!!.contains("screen lock", ignoreCase = true))
+
+        security.secure = true
+        security.locked = true
+        viewModel.onRearTrunk()
+        advanceUntilIdle()
+        assertEquals(0, gateway.commandCalls)
+        assertNull(viewModel.state.value.pendingConfirmation)
+        assertTrue(viewModel.state.value.banner!!.contains("Unlock the watch", ignoreCase = true))
+
+        // Not enrolled surfaces visible message when confirmed.
+        val unenrolledVm = viewModel(gateway = null, scope = viewModelScope())
+        advanceUntilIdle()
+        unenrolledVm.onGarage()
+        unenrolledVm.confirmPendingHold()
+        advanceUntilIdle()
+        assertTrue(unenrolledVm.state.value.banner!!.contains("not enrolled", ignoreCase = true))
+    }
+
+    @Test
+    fun garageHomeLinkMapsUnavailableAsleepAndUpstreamErrors() = runTest {
+        val gateway = FakeGatewayApi(
+            commandResult = GatewayResult.Failure(
+                GatewayFailureKind.GATEWAY_ERROR,
+                "unavailable",
+                httpStatus = 409,
+                errorCode = GatewayErrorCode.HOMELINK_UNAVAILABLE,
+            ),
+        )
+        val viewModel = viewModel(gateway = gateway, scope = viewModelScope())
+        advanceUntilIdle()
+
+        viewModel.onGarage()
+        viewModel.confirmPendingHold()
+        advanceUntilIdle()
+        assertEquals("HomeLink isn't available right now.", viewModel.state.value.banner)
+
+        gateway.commandResult = GatewayResult.Failure(
+            GatewayFailureKind.GATEWAY_ERROR,
+            "asleep",
+            httpStatus = 409,
+            errorCode = GatewayErrorCode.VEHICLE_ASLEEP,
+        )
+        viewModel.onGarage()
+        viewModel.confirmPendingHold()
+        advanceUntilIdle()
+        assertEquals("Car is asleep.", viewModel.state.value.banner)
+
+        gateway.commandResult = GatewayResult.Failure(
+            GatewayFailureKind.GATEWAY_ERROR,
+            "upstream",
+            httpStatus = 502,
+            errorCode = GatewayErrorCode.UPSTREAM_ERROR,
+        )
+        viewModel.onGarage()
+        viewModel.confirmPendingHold()
+        advanceUntilIdle()
+        assertEquals("Car must be home and awake for HomeLink.", viewModel.state.value.banner)
     }
 
     @Test
@@ -183,12 +345,14 @@ class DashboardViewModelTest {
         proximity: MutableStateFlow<ProximitySnapshot> = MutableStateFlow(ProximitySnapshot.AwaySafeDefault),
         store: InMemoryEnrollmentStore = InMemoryEnrollmentStore(),
         keys: FakeWatchKeyManager = FakeWatchKeyManager().also { it.generateKey() },
-        gateway: FakeGatewayApi = FakeGatewayApi(),
+        gateway: FakeGatewayApi? = FakeGatewayApi(),
+        preferences: InMemoryWatchPreferences = InMemoryWatchPreferences(),
+        security: FakeDeviceSecurity = FakeDeviceSecurity(),
         scope: CoroutineScope,
     ): DashboardViewModel {
         val statusCache = InMemoryStatusCache()
         val executor = VehicleCommandExecutor(
-            deviceSecurity = FakeDeviceSecurity(),
+            deviceSecurity = security,
             keyManager = keys,
             enrollmentStore = store,
             statusCache = statusCache,
@@ -197,9 +361,9 @@ class DashboardViewModelTest {
             keystoreDispatcher = (scope.coroutineContext[kotlin.coroutines.ContinuationInterceptor] as kotlinx.coroutines.CoroutineDispatcher),
         )
         return DashboardViewModel(
-            deviceSecurity = FakeDeviceSecurity(),
+            deviceSecurity = security,
             statusCache = statusCache,
-            preferences = InMemoryWatchPreferences(),
+            preferences = preferences,
             executor = executor,
             proximity = proximity,
             scope = scope,
@@ -210,9 +374,12 @@ class DashboardViewModelTest {
 private fun TestScope.viewModelScope(): CoroutineScope =
     CoroutineScope(coroutineContext + Job())
 
-private class FakeDeviceSecurity : DeviceSecurity {
-    override fun isDeviceSecure(): Boolean = true
-    override fun isDeviceLocked(): Boolean = false
+private class FakeDeviceSecurity(
+    var secure: Boolean = true,
+    var locked: Boolean = false,
+) : DeviceSecurity {
+    override fun isDeviceSecure(): Boolean = secure
+    override fun isDeviceLocked(): Boolean = locked
 }
 
 private class FakeWatchKeyManager : WatchKeyManager {
