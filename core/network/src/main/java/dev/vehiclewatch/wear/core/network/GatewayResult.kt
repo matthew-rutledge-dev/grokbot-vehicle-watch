@@ -20,6 +20,7 @@ sealed interface GatewayResult<out T> {
         val retryAfterSeconds: Long? = null,
         val httpDate: String? = null,
         val serverTime: String? = null,
+        val reason: String? = null,
     ) : GatewayResult<Nothing>
 }
 

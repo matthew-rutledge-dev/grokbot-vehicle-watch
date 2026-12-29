@@ -292,6 +292,7 @@ class WatchLocalRepository(
 
     val status: StatusCache = object : StatusCache {
         override suspend fun read(): StatusResponse? = store.readStatus()
+        override suspend fun readCachedAtEpochMs(): Long? = store.readGlance().cachedAtEpochMs
         override suspend fun write(status: StatusResponse) {
             store.writeStatus(status)
         }

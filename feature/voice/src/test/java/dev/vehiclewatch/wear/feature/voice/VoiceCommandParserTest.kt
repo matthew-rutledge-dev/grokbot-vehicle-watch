@@ -38,7 +38,7 @@ class VoiceCommandParserTest {
     @Test
     fun rejectsUnsupportedAndAmbiguousPhrases() {
         assertTrue(VoiceCommandParser.parse("front trunk and rear trunk") is VoiceParseResult.Rejected)
-        assertTrue(VoiceCommandParser.parse("honk the horn") is VoiceParseResult.Rejected)
+        assertTrue(VoiceCommandParser.parse("summon") is VoiceParseResult.Rejected)
         assertTrue(VoiceCommandParser.parse("start the car") is VoiceParseResult.Rejected)
         assertTrue(VoiceCommandParser.parse("drive") is VoiceParseResult.Rejected)
         assertTrue(VoiceCommandParser.parse("lock and unlock") is VoiceParseResult.Rejected)
@@ -108,6 +108,68 @@ class VoiceCommandParserTest {
             )
         ) {
             assertEquals(phrase, VoiceParseResult.Command(CommandAction.TRUNK_TOGGLE), VoiceCommandParser.parse(phrase))
+        }
+    }
+
+    @Test
+    fun parsesAdditionalVehicleControls() {
+        val cases = listOf(
+            "pet mode on" to CommandAction.PET_MODE_ON,
+            "pet mode off" to CommandAction.PET_MODE_OFF,
+            "dog mode on" to CommandAction.PET_MODE_ON,
+            "dog mode off" to CommandAction.PET_MODE_OFF,
+            "bioweapon mode on" to CommandAction.BIOWEAPON_MODE_ON,
+            "bioweapon mode off" to CommandAction.BIOWEAPON_MODE_OFF,
+            "bioweapon defense on" to CommandAction.BIOWEAPON_MODE_ON,
+            "bioweapon defense off" to CommandAction.BIOWEAPON_MODE_OFF,
+            "flash lights" to CommandAction.FLASH_LIGHTS,
+            "honk" to CommandAction.HONK_HORN,
+            "find my car" to CommandAction.FLASH_LIGHTS,
+            "sentry on" to CommandAction.SENTRY_ON,
+            "sentry off" to CommandAction.SENTRY_OFF,
+            "vent windows" to CommandAction.WINDOWS_VENT,
+            "close windows" to CommandAction.WINDOWS_CLOSE,
+            "open charge port" to CommandAction.CHARGE_PORT_OPEN,
+            "close charge port" to CommandAction.CHARGE_PORT_CLOSE,
+            "start charging" to CommandAction.CHARGE_START,
+            "stop charging" to CommandAction.CHARGE_STOP,
+            "steering wheel heat on" to CommandAction.STEERING_WHEEL_HEAT_ON,
+            "steering wheel heat off" to CommandAction.STEERING_WHEEL_HEAT_OFF,
+            "Please flash the lights!" to CommandAction.FLASH_LIGHTS,
+            "honk the horn" to CommandAction.HONK_HORN,
+        )
+        for ((phrase, action) in cases) {
+            assertEquals(phrase, VoiceParseResult.Command(action), VoiceCommandParser.parse(phrase))
+        }
+        for ((phrase, level) in listOf(
+            "seat heat off" to 0,
+            "seat heat low" to 1,
+            "seat heat medium" to 2,
+            "seat heat high" to 3,
+        )) {
+            assertEquals(
+                phrase,
+                VoiceParseResult.Command(CommandAction.SEAT_HEAT_DRIVER, level),
+                VoiceCommandParser.parse(phrase),
+            )
+        }
+    }
+
+    @Test
+    fun rejectsNegatedAmbiguousAndInvalidAdditionalVoiceCommands() {
+        for (phrase in listOf(
+            "don't vent windows",
+            "do not turn sentry off",
+            "sentry on and sentry off",
+            "unlock and honk",
+            "seat heat",
+            "seat heat 4",
+            "seat heat maximum",
+            "start charging start car",
+            "open windows",
+            "don't turn dog mode off",
+        )) {
+            assertTrue(phrase, VoiceCommandParser.parse(phrase) is VoiceParseResult.Rejected)
         }
     }
 }

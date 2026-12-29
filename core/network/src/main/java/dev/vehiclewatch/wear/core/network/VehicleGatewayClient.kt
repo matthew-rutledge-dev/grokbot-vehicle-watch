@@ -10,6 +10,7 @@ import dev.vehiclewatch.wear.core.model.GatewayErrorCode
 import dev.vehiclewatch.wear.core.model.GatewayErrorResponse
 import dev.vehiclewatch.wear.core.model.GatewayJson
 import dev.vehiclewatch.wear.core.model.HealthResponse
+import dev.vehiclewatch.wear.core.model.SeatHeatLevel
 import dev.vehiclewatch.wear.core.model.StatusResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -99,6 +100,16 @@ class VehicleGatewayClient(
                 errorWireValue = GatewayErrorCode.COMMAND_NOT_ALLOWED.wireValue,
             )
         }
+        if (
+            (action == CommandAction.SEAT_HEAT_DRIVER.pathSegment &&
+                SeatHeatLevel.fromWireValue(request.level) == null) ||
+            (action != CommandAction.SEAT_HEAT_DRIVER.pathSegment && request.level != null)
+        ) {
+            return@withContext GatewayResult.Failure(
+                kind = GatewayFailureKind.CLIENT,
+                message = "Invalid seat heat level.",
+            )
+        }
         val body = GatewayJson.encodeToString(CommandRequest.serializer(), request)
         signed(
             requestFactory = {
@@ -184,7 +195,9 @@ class VehicleGatewayClient(
     ): GatewayResult<T> {
         val httpDate = response.header("Date")
         val retryAfter = response.header("Retry-After")?.toLongOrNull()
-        val raw = response.body?.string().orEmpty()
+        // Gateway JSON is UTF-8 for both successful and error responses.
+        val raw = response.body?.bytes()?.toString(Charsets.UTF_8).orEmpty()
+            .removePrefix("\uFEFF")
         val serverTimeHint = extractServerTime(raw)
 
         if (response.code in expectedSuccessCodes) {
@@ -207,20 +220,63 @@ class VehicleGatewayClient(
             }
         }
 
-        val error = runCatching {
-            GatewayJson.decodeFromString(GatewayErrorResponse.serializer(), raw)
+        // Gateways and proxies may return JSON errors with any status, including 5xx.
+        val jsonError = runCatching {
+            GatewayJson.parseToJsonElement(raw) as? JsonObject
         }.getOrNull()
-        val wire = error?.error
+        val typedError = jsonError?.let {
+            runCatching {
+                GatewayJson.decodeFromJsonElement(GatewayErrorResponse.serializer(), it)
+            }.getOrNull()
+        }
+
+        fun field(name: String): String? =
+            (jsonError?.get(name) as? kotlinx.serialization.json.JsonPrimitive)
+                ?.takeIf { it.isString }
+                ?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
+
+        val nestedError = jsonError?.get("error") as? JsonObject
+        val wire = typedError?.error?.takeIf { it.isNotBlank() }
+            ?: field("error")
+            ?: (nestedError?.get("code") as? kotlinx.serialization.json.JsonPrimitive)
+                ?.takeIf { it.isString }?.contentOrNull
+        val jsonMessage = typedError?.message?.takeIf { it.isNotBlank() }
+            ?: field("message")
+            ?: (nestedError?.get("message") as? kotlinx.serialization.json.JsonPrimitive)
+                ?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() }
+
+        val isServerError = response.code in 500..599
+        if (isServerError && jsonError == null) {
+            val contentType = (response.header("Content-Type") ?: "none")
+                .replace(Regex("[\r\n\t]"), " ")
+                .take(80)
+            try {
+                android.util.Log.w(
+                    "VehicleWatch",
+                    "gateway_non_json_error http=" + response.code + " content_type=" + contentType,
+                )
+            } catch (_: RuntimeException) {
+                // Android logging is unavailable in plain JVM unit tests.
+            }
+        }
+        val message = when {
+            isServerError && jsonError == null -> "Server couldn't reach the car (" + response.code + ")"
+            jsonMessage != null -> jsonMessage
+            isServerError -> "Server couldn't reach the car (" + response.code + ")"
+            else -> "Gateway request failed."
+        }
         return GatewayResult.Failure(
-            kind = if (error != null) GatewayFailureKind.GATEWAY_ERROR else GatewayFailureKind.HTTP,
-            message = error?.message ?: "Gateway request failed.",
+            kind = if (wire != null) GatewayFailureKind.GATEWAY_ERROR else GatewayFailureKind.HTTP,
+            message = message,
             httpStatus = response.code,
             errorCode = wire?.let(GatewayErrorCode::fromWireValue),
             errorWireValue = wire,
-            requestId = error?.requestId,
+            requestId = field("request_id"),
             retryAfterSeconds = retryAfter,
             httpDate = httpDate,
             serverTime = serverTimeHint,
+            reason = typedError?.reason?.takeIf { it.isNotBlank() } ?: field("reason"),
         )
     }
 

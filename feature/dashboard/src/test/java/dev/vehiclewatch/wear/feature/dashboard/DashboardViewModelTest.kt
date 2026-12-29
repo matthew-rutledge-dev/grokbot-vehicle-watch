@@ -46,25 +46,62 @@ class DashboardViewModelTest {
         )
         val viewModel = viewModel(proximity = proximity, scope = viewModelScope())
         advanceUntilIdle()
-        assertEquals(DashboardUiState.NEAR_PRIMARY, viewModel.state.value.primaryActions)
-        assertTrue(DashboardAction.FRUNK in viewModel.state.value.primaryActions)
+        val near = viewModel.state.value.actions
+        assertEquals(DashboardAction.LOCK, near.first())
+        assertTrue(DashboardAction.FRUNK in near)
         assertEquals(
-            viewModel.state.value.primaryActions.indexOf(DashboardAction.REAR_TRUNK) + 1,
-            viewModel.state.value.primaryActions.indexOf(DashboardAction.FRUNK),
+            near.indexOf(DashboardAction.REAR_TRUNK) + 1,
+            near.indexOf(DashboardAction.FRUNK),
         )
-        assertTrue(DashboardAction.GARAGE in viewModel.state.value.primaryActions)
+        assertTrue(DashboardAction.GARAGE in near)
         assertEquals(ProximityState.NEAR, viewModel.state.value.layout)
 
         proximity.value = ProximitySnapshot(ProximityState.AWAY, ProximitySource.BLE, 0.8f)
         advanceUntilIdle()
-        assertEquals(DashboardUiState.AWAY_PRIMARY, viewModel.state.value.primaryActions)
-        assertTrue(DashboardAction.FRUNK in viewModel.state.value.quickActions)
-        assertTrue(DashboardAction.GARAGE in viewModel.state.value.quickActions)
+        val away = viewModel.state.value.actions
+        assertEquals(DashboardAction.CLIMATE, away.first())
+        assertTrue(DashboardAction.REAR_TRUNK in away)
+        assertTrue(DashboardAction.FRUNK in away)
+        assertTrue(DashboardAction.GARAGE in away)
         assertEquals(ProximityState.AWAY, viewModel.state.value.layout)
 
         viewModel.setOverride(ProximityOverride.NEAR)
         advanceUntilIdle()
-        assertEquals(DashboardUiState.NEAR_PRIMARY, viewModel.state.value.primaryActions)
+        assertEquals(near, viewModel.state.value.actions)
+    }
+
+    @Test
+    fun everyLayoutModeContainsTheIdenticalSetOfControls() = runTest {
+        val proximity = MutableStateFlow(ProximitySnapshot.Unknown)
+        val vm = viewModel(proximity = proximity, scope = viewModelScope())
+        advanceUntilIdle()
+        val expected = DashboardAction.entries.filter { it != DashboardAction.CACHED_STATUS }.toSet()
+        val snapshots = mutableListOf<List<DashboardAction>>()
+
+        for (
+            state in listOf(ProximityState.UNKNOWN, ProximityState.NEAR, ProximityState.AWAY)
+        ) {
+            proximity.value = ProximitySnapshot(state, ProximitySource.BLE, 0.9f)
+            for (override in ProximityOverride.entries) {
+                vm.setOverride(override)
+                advanceUntilIdle()
+                val current = vm.state.value
+                val actions = current.sections.flatMap { it.actions } +
+                    listOf(DashboardAction.VOICE, DashboardAction.SETTINGS)
+                assertEquals(expected, actions.toSet())
+                assertEquals(expected.size, actions.size)
+                assertEquals(actions, current.actions)
+                assertEquals(DashboardSection.entries.toSet(), current.sections.toSet())
+                val expectedStart = if (current.layout == ProximityState.NEAR) {
+                    listOf(DashboardSection.SECURITY, DashboardSection.ACCESS)
+                } else {
+                    listOf(DashboardSection.CLIMATE, DashboardSection.CHARGING)
+                }
+                assertEquals(expectedStart, current.sections.take(2))
+                snapshots += actions
+            }
+        }
+        assertTrue(snapshots.distinct().size == 2)
     }
 
     @Test
@@ -502,6 +539,238 @@ class DashboardViewModelTest {
         assertTrue(viewModel.state.value.banner!!.contains("gateway error", ignoreCase = true))
     }
 
+    @Test
+    fun groupedSectionsFollowProximityAndKeepAccessAvailableAway() = runTest {
+        val proximity = MutableStateFlow(
+            ProximitySnapshot(ProximityState.NEAR, ProximitySource.BLE, 0.9f),
+        )
+        val vm = viewModel(proximity = proximity, scope = viewModelScope())
+        advanceUntilIdle()
+        assertEquals(
+            listOf("Security", "Access", "Climate", "Charging", "Find car"),
+            vm.state.value.sections.map { it.title },
+        )
+        proximity.value = ProximitySnapshot(ProximityState.AWAY, ProximitySource.BLE, 0.8f)
+        advanceUntilIdle()
+        assertEquals(
+            listOf("Climate", "Charging", "Access", "Security", "Find car"),
+            vm.state.value.sections.map { it.title },
+        )
+        assertEquals(
+            listOf(DashboardAction.REAR_TRUNK, DashboardAction.FRUNK, DashboardAction.GARAGE),
+            DashboardSection.ACCESS.actions.take(3),
+        )
+        val all = vm.state.value.sections.flatMap { it.actions }
+        assertEquals(all.size, all.toSet().size)
+        assertFalse(DashboardAction.CACHED_STATUS in all)
+    }
+
+    @Test
+    fun onlyDesignatedActionsRequireHoldConfirmation() = runTest {
+        val guarded = mapOf(
+            DashboardAction.UNLOCK to CommandAction.UNLOCK,
+            DashboardAction.REAR_TRUNK to CommandAction.TRUNK_TOGGLE,
+            DashboardAction.FRUNK to CommandAction.FRUNK_OPEN,
+            DashboardAction.GARAGE to CommandAction.GARAGE_HOMELINK,
+            DashboardAction.SENTRY_OFF to CommandAction.SENTRY_OFF,
+            DashboardAction.WINDOWS_VENT to CommandAction.WINDOWS_VENT,
+            DashboardAction.CHARGE_PORT_OPEN to CommandAction.CHARGE_PORT_OPEN,
+            DashboardAction.HONK to CommandAction.HONK_HORN,
+            DashboardAction.PET_MODE_OFF to CommandAction.PET_MODE_OFF,
+        )
+        assertEquals(
+            guarded.values.toSet(),
+            CommandAction.entries.filter { VehicleCommandExecutor.isHighRisk(it) }.toSet(),
+        )
+        val gateway = FakeGatewayApi()
+        val vm = viewModel(gateway = gateway, scope = viewModelScope())
+        advanceUntilIdle()
+        for ((dashboard, command) in guarded) {
+            val before = gateway.commandCalls
+            vm.onDashboardAction(dashboard)
+            advanceUntilIdle()
+            assertEquals(before, gateway.commandCalls)
+            assertEquals(command, vm.state.value.pendingConfirmation?.action)
+            vm.onPendingHoldCancelled()
+            advanceUntilIdle()
+            assertEquals(before, gateway.commandCalls)
+            vm.confirmPendingHold()
+            advanceUntilIdle()
+            assertEquals(before + 1, gateway.commandCalls)
+            assertEquals(command, gateway.lastAction)
+            vm.cancelPending()
+        }
+
+        val singleTap = mapOf(
+            DashboardAction.FLASH_LIGHTS to CommandAction.FLASH_LIGHTS,
+            DashboardAction.PET_MODE_ON to CommandAction.PET_MODE_ON,
+            DashboardAction.BIOWEAPON_MODE_ON to CommandAction.BIOWEAPON_MODE_ON,
+            DashboardAction.BIOWEAPON_MODE_OFF to CommandAction.BIOWEAPON_MODE_OFF,
+            DashboardAction.CHARGE_START to CommandAction.CHARGE_START,
+            DashboardAction.CHARGE_STOP to CommandAction.CHARGE_STOP,
+            DashboardAction.SENTRY_ON to CommandAction.SENTRY_ON,
+            DashboardAction.WINDOWS_CLOSE to CommandAction.WINDOWS_CLOSE,
+            DashboardAction.CHARGE_PORT_CLOSE to CommandAction.CHARGE_PORT_CLOSE,
+            DashboardAction.STEERING_HEAT_ON to CommandAction.STEERING_WHEEL_HEAT_ON,
+            DashboardAction.STEERING_HEAT_OFF to CommandAction.STEERING_WHEEL_HEAT_OFF,
+        )
+        for ((dashboard, command) in singleTap) {
+            val before = gateway.commandCalls
+            vm.onDashboardAction(dashboard)
+            advanceUntilIdle()
+            assertNull(vm.state.value.pendingConfirmation)
+            assertEquals(before + 1, gateway.commandCalls)
+            assertEquals(command, gateway.lastAction)
+            assertEquals(dashboard, vm.state.value.bannerAction)
+            assertNotNull(vm.state.value.banner)
+        }
+    }
+
+    @Test
+    fun seatHeatPickerSendsSelectedLevelAndReportsErrors() = runTest {
+        val gateway = FakeGatewayApi()
+        val vm = viewModel(gateway = gateway, scope = viewModelScope())
+        advanceUntilIdle()
+        for (level in dev.vehiclewatch.wear.core.model.SeatHeatLevel.entries) {
+            vm.onDashboardAction(DashboardAction.SEAT_HEAT)
+            assertTrue(vm.state.value.seatHeatPickerOpen)
+            assertEquals(level.wireValue, gateway.commandCalls)
+            vm.onSeatHeat(level)
+            advanceUntilIdle()
+            assertEquals(CommandAction.SEAT_HEAT_DRIVER, gateway.lastAction)
+            assertEquals(level.wireValue, gateway.lastRequest?.level)
+            assertEquals(level, vm.state.value.seatHeatLevel)
+            assertFalse(vm.state.value.seatHeatPickerOpen)
+            assertNull(vm.state.value.pendingConfirmation)
+        }
+
+        val errors = listOf(
+            CommandAction.FLASH_LIGHTS to GatewayErrorCode.FLASH_LIGHTS_UNAVAILABLE,
+            CommandAction.HONK_HORN to GatewayErrorCode.HONK_HORN_UNAVAILABLE,
+            CommandAction.CHARGE_PORT_OPEN to GatewayErrorCode.CHARGE_PORT_UNAVAILABLE,
+            CommandAction.CHARGE_START to GatewayErrorCode.CHARGE_UNAVAILABLE,
+            CommandAction.SENTRY_ON to GatewayErrorCode.SENTRY_UNAVAILABLE,
+            CommandAction.WINDOWS_CLOSE to GatewayErrorCode.WINDOWS_UNAVAILABLE,
+            CommandAction.SEAT_HEAT_DRIVER to GatewayErrorCode.SEAT_HEAT_UNAVAILABLE,
+            CommandAction.STEERING_WHEEL_HEAT_ON to GatewayErrorCode.STEERING_WHEEL_HEAT_UNAVAILABLE,
+            CommandAction.PET_MODE_ON to GatewayErrorCode.PET_MODE_UNAVAILABLE,
+            CommandAction.BIOWEAPON_MODE_ON to GatewayErrorCode.BIOWEAPON_MODE_UNAVAILABLE,
+        )
+        val executor = VehicleCommandExecutor(
+            deviceSecurity = FakeDeviceSecurity(),
+            keyManager = FakeWatchKeyManager().also { it.generateKey() },
+            enrollmentStore = InMemoryEnrollmentStore(),
+            statusCache = InMemoryStatusCache(),
+            gatewayProvider = { gateway },
+            wipeLocalEnrollment = {},
+            keystoreDispatcher = coroutineContextDispatcher(),
+        )
+        for ((action, error) in errors) {
+            gateway.commandResult = GatewayResult.Failure(
+                GatewayFailureKind.GATEWAY_ERROR, "unavailable", httpStatus = 409, errorCode = error,
+            )
+            val level = if (action == CommandAction.SEAT_HEAT_DRIVER) 2 else null
+            val result = executor.execute(action, level = level)
+            assertNotNull(error.unavailableMessage)
+            assertEquals(CommandOutcome.Failed(message = error.unavailableMessage!!), result)
+        }
+        for (action in listOf(CommandAction.PET_MODE_ON, CommandAction.PET_MODE_OFF, CommandAction.BIOWEAPON_MODE_ON, CommandAction.BIOWEAPON_MODE_OFF)) {
+            gateway.commandResult = GatewayResult.Failure(
+                GatewayFailureKind.GATEWAY_ERROR,
+                "not allowed",
+                httpStatus = 403,
+                errorCode = GatewayErrorCode.COMMAND_NOT_ALLOWED,
+            )
+            assertEquals(
+                CommandOutcome.Failed(message = "Not enabled on the server yet"),
+                executor.execute(action),
+            )
+        }
+        for (action in listOf(CommandAction.LOCK, CommandAction.FRUNK_OPEN, CommandAction.GARAGE_HOMELINK, CommandAction.CLIMATE_ON)) {
+            gateway.commandResult = GatewayResult.Failure(
+                GatewayFailureKind.GATEWAY_ERROR,
+                "Vehicle refused.",
+                httpStatus = 409,
+                errorCode = GatewayErrorCode.VEHICLE_REFUSED,
+                errorWireValue = "vehicle_refused",
+                reason = "door_open",
+            )
+            assertEquals(
+                CommandOutcome.Failed(message = "Car refused: a door is open"),
+                executor.execute(action),
+            )
+        }
+        gateway.commandResult = GatewayResult.Failure(
+            GatewayFailureKind.GATEWAY_ERROR,
+            "Vehicle command failed.",
+            httpStatus = 502,
+            errorCode = GatewayErrorCode.UPSTREAM_ERROR,
+            errorWireValue = "upstream_error",
+        )
+        assertEquals(
+            CommandOutcome.Failed(message = "Car or gateway error, try again."),
+            executor.execute(CommandAction.CLIMATE_ON),
+        )
+        for (wire in listOf("upstream_error", "invalid_request")) {
+            gateway.commandResult = GatewayResult.Failure(
+                GatewayFailureKind.GATEWAY_ERROR,
+                "bad level",
+                httpStatus = 400,
+                errorCode = GatewayErrorCode.fromWireValue(wire),
+                errorWireValue = wire,
+            )
+            assertEquals(
+                CommandOutcome.Failed(message = "Invalid seat heat level."),
+                executor.execute(CommandAction.SEAT_HEAT_DRIVER, level = 1),
+            )
+        }
+    }
+
+    @Test
+    fun confirmationCanBeRepeatedButBlocksAnotherPressWhileSending() = runTest {
+        val gateway = FakeGatewayApi(commandDelay = true)
+        val vm = viewModel(gateway = gateway, scope = viewModelScope())
+        advanceUntilIdle()
+        vm.onRearTrunk()
+        vm.confirmPendingHold()
+        assertTrue(vm.state.value.inFlight)
+        vm.confirmPendingHold()
+        advanceUntilIdle()
+        assertEquals(1, gateway.commandCalls)
+        assertTrue(vm.state.value.pendingConfirmation!!.finished)
+
+        vm.confirmPendingHold()
+        assertTrue(vm.state.value.inFlight)
+        advanceUntilIdle()
+        assertEquals(2, gateway.commandCalls)
+        assertEquals(2, gateway.idempotencyKeys.toSet().size)
+        assertNotNull(vm.state.value.pendingConfirmation)
+        vm.cancelPending()
+        assertNull(vm.state.value.pendingConfirmation)
+    }
+
+    @Test
+    fun cachedStatusAgeAdvancesAndCommandUpdatesPreserveOriginalAge() = runTest {
+        val vm = viewModel(scope = viewModelScope())
+        advanceUntilIdle()
+        val initial = vm.state.value
+        val status = initial.cachedStatus!!
+        val received = initial.statusReceivedAtMs!!
+        assertEquals(
+            status.staleSeconds.toLong() + 3L,
+            statusAgeSeconds(status, received, received + 3_000L),
+        )
+        assertEquals(status.staleSeconds.toLong(), statusAgeSeconds(status, received, received - 1_000L))
+        val text = statusSummary(status, 111L)
+        assertTrue(text.contains("in 14°C"))
+        assertTrue(text.contains("out 6°C"))
+        assertTrue(text.contains("111s"))
+
+        vm.onLock()
+        advanceUntilIdle()
+        assertEquals(received, vm.state.value.statusReceivedAtMs)
+    }
+
     private fun viewModel(
         proximity: MutableStateFlow<ProximitySnapshot> = MutableStateFlow(ProximitySnapshot.AwaySafeDefault),
         store: InMemoryEnrollmentStore = InMemoryEnrollmentStore(),
@@ -567,6 +836,7 @@ private class FakeGatewayApi(
     var statusCalls = 0
     var commandCalls = 0
     var lastAction: CommandAction? = null
+    var lastRequest: CommandRequest? = null
     val idempotencyKeys = mutableListOf<String>()
 
     override suspend fun health(): GatewayResult<HealthResponse> =
@@ -586,6 +856,7 @@ private class FakeGatewayApi(
     ): GatewayResult<CommandResponse> {
         commandCalls += 1
         lastAction = action
+        lastRequest = request
         idempotencyKeys += request.idempotencyKey
         if (commandDelay) {
             kotlinx.coroutines.delay(50)
@@ -611,3 +882,6 @@ private class FakeGatewayApi(
         frunkOpen = false,
     )
 }
+
+private fun kotlinx.coroutines.test.TestScope.coroutineContextDispatcher(): kotlinx.coroutines.CoroutineDispatcher =
+    coroutineContext[kotlin.coroutines.ContinuationInterceptor] as kotlinx.coroutines.CoroutineDispatcher

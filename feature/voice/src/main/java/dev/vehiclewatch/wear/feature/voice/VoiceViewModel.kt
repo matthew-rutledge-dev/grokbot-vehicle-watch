@@ -91,13 +91,13 @@ class VoiceViewModel(
                 speakIfEnabled(parsed.reason)
             }
             VoiceParseResult.StatusQuery -> queryStatus()
-            is VoiceParseResult.Command -> requestCommand(parsed.action)
+            is VoiceParseResult.Command -> requestCommand(parsed.action, parsed.level)
         }
     }
 
     fun confirmPendingHold() {
         val pending = mutableState.value.pendingConfirmation ?: return
-        if (pending.finished || mutableState.value.inFlight) return
+        if (mutableState.value.inFlight) return
         twoTapTimeoutJob?.cancel()
         twoTapTimeoutJob = null
         VehicleWatchLog.info("guard_completed action=${pending.action.pathSegment} mode=hold source=voice")
@@ -106,14 +106,14 @@ class VoiceViewModel(
 
     fun onPendingHoldCancelled() {
         val pending = mutableState.value.pendingConfirmation ?: return
-        if (pending.finished || mutableState.value.inFlight) return
+        if (mutableState.value.inFlight) return
         VehicleWatchLog.info("guard_cancelled action=${pending.action.pathSegment} reason=released_early source=voice")
         mutableState.update { it.copy(banner = "Hold longer to confirm ${pending.label}.") }
     }
 
     fun confirmPendingTwoTap() {
         val pending = mutableState.value.pendingConfirmation ?: return
-        if (pending.finished || mutableState.value.inFlight) return
+        if (mutableState.value.inFlight) return
         if (!pending.twoTapArmed) {
             VehicleWatchLog.info("guard_armed action=${pending.action.pathSegment} mode=two_tap source=voice")
             mutableState.update {
@@ -167,7 +167,7 @@ class VoiceViewModel(
         }
     }
 
-    private fun requestCommand(action: CommandAction) {
+    private fun requestCommand(action: CommandAction, level: Int? = null) {
         VehicleWatchLog.info("action_requested action=${action.pathSegment} source=voice")
         if (!deviceSecurity.isDeviceSecure()) {
             VehicleWatchLog.info("guard_cancelled action=${action.pathSegment} reason=wrist_lock_missing source=voice")
@@ -189,6 +189,11 @@ class VoiceViewModel(
                 CommandAction.TRUNK_TOGGLE -> "Rear trunk"
                 CommandAction.FRUNK_OPEN -> "Frunk"
                 CommandAction.GARAGE_HOMELINK -> "Garage"
+                CommandAction.SENTRY_OFF -> "Sentry off"
+                CommandAction.WINDOWS_VENT -> "Vent windows"
+                CommandAction.CHARGE_PORT_OPEN -> "Open charge port"
+                CommandAction.HONK_HORN -> "Honk"
+                CommandAction.PET_MODE_OFF -> "Pet Mode off"
                 else -> action.pathSegment
             }
             val mode = mutableState.value.confirmGuardMode
@@ -202,10 +207,10 @@ class VoiceViewModel(
             speakIfEnabled("Confirm $label on the watch.")
             return
         }
-        execute(action)
+        execute(action, level)
     }
 
-    private fun execute(action: CommandAction) {
+    private fun execute(action: CommandAction, level: Int? = null) {
         if (mutableState.value.inFlight || executor.isInFlight()) {
             VehicleWatchLog.info("guard_cancelled action=${action.pathSegment} reason=busy source=voice")
             mutableState.update { it.copy(banner = "Command already in progress.") }
@@ -216,11 +221,15 @@ class VoiceViewModel(
         mutableState.update {
             it.copy(
                 inFlight = true,
-                pendingConfirmation = if (keepOverlay) it.pendingConfirmation else null,
+                pendingConfirmation = if (keepOverlay) {
+                    it.pendingConfirmation?.copy(finished = false, twoTapArmed = false)
+                } else {
+                    null
+                },
             )
         }
         scope.launch {
-            when (val outcome = executor.execute(action)) {
+            when (val outcome = executor.execute(action, level = level)) {
                 is CommandOutcome.Success -> {
                     mutableState.update { it.copy(inFlight = false, banner = outcome.message) }
                     speakIfEnabled(outcome.message)
