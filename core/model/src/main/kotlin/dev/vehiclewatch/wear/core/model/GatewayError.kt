@@ -20,6 +20,7 @@ enum class GatewayErrorCode(val wireValue: String) {
     RATE_LIMITED("rate_limited"),
     VEHICLE_ASLEEP("vehicle_asleep"),
     HOMELINK_UNAVAILABLE("homelink_unavailable"),
+    FRUNK_UNAVAILABLE("frunk_unavailable"),
     UPSTREAM_ERROR("upstream_error"),
     ;
 

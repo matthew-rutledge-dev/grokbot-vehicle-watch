@@ -51,6 +51,18 @@ object VoiceCommandParser {
         val wantsUnlock = "unlock" in tokens || containsAny(text, "open the doors", "open doors")
         val wantsLock = "lock" in tokens || containsAny(text, "lock the car", "lock car", "lock doors")
         val wantsFrunk = containsAny(text, "open the frunk", "open frunk", "frunk", "front trunk")
+        // The frunk is open-only; never turn a request to close or toggle it into an open command.
+        if (
+            wantsFrunk &&
+            containsAny(
+                text,
+                "close", "closes", "closed", "closing",
+                "shut", "shuts", "shutting",
+                "toggle", "toggles", "toggled", "toggling",
+            )
+        ) {
+            return VoiceParseResult.Rejected("The frunk can only be opened.")
+        }
         val trunkText = " $text ".replace(" front trunk ", " ").trim()
         val wantsTrunk = containsAny(trunkText, "rear trunk", "open trunk", "close trunk", "toggle trunk", "trunk")
         val wantsGarage = containsAny(
