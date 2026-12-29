@@ -667,3 +667,63 @@ def test_garage_homelink_unavailable_returns_409(gateway, monkeypatch) -> None:
         assert env_server.state.vehicle.homelink_available is False
     finally:
         env_server.server_close()
+
+
+def test_frunk_open_success_already_open_and_idempotency(gateway) -> None:
+    server, client, clock = gateway
+    enroll_ok(client)
+    server.state.vehicle.asleep = False
+    body = command_body(key="frunk-open-1")
+    status, payload, _ = client.request("POST", "/v1/commands/frunk_open", body=body, sign=True)
+    assert status == 200 and payload["ok"] is True and payload["action"] == "frunk_open"
+    assert server.state.vehicle.frunk_open is True
+    status, retry, _ = client.request("POST", "/v1/commands/frunk_open", body=body, sign=True)
+    assert status == 200 and retry["request_id"] == payload["request_id"]
+    clock.advance(6)
+    status, again, _ = client.request(
+        "POST", "/v1/commands/frunk_open", body=command_body(key="frunk-open-2"), sign=True
+    )
+    assert status == 200 and again["ok"] is True
+    assert server.state.vehicle.frunk_open is True
+
+
+@pytest.mark.parametrize("action", ["frunk_close", "frunk_toggle"])
+def test_frunk_close_and_toggle_are_not_allowed(gateway, action) -> None:
+    server, client, _ = gateway
+    enroll_ok(client)
+    server.state.vehicle.frunk_open = True
+    status, payload, _ = client.request(
+        "POST", f"/v1/commands/{action}", body=command_body(key="frunk-disallowed"), sign=True
+    )
+    assert status == 403 and payload["error"] == "command_not_allowed"
+    assert server.state.vehicle.frunk_open is True
+
+
+def test_frunk_open_requires_valid_signature(gateway) -> None:
+    server, client, _ = gateway
+    enroll_ok(client)
+    body = command_body(key="frunk-auth")
+    status, payload, _ = client.request("POST", "/v1/commands/frunk_open", body=body)
+    assert status == 401 and payload["error"] == "invalid_signature"
+    client.key = WatchKey()
+    status, payload, _ = client.request("POST", "/v1/commands/frunk_open", body=body, sign=True)
+    assert status == 401 and payload["error"] == "invalid_signature"
+    assert server.state.vehicle.frunk_open is False
+
+
+def test_frunk_open_unavailable_and_asleep(gateway) -> None:
+    server, client, _ = gateway
+    enroll_ok(client)
+    server.state.vehicle.asleep = True
+    status, payload, _ = client.request(
+        "POST", "/v1/commands/frunk_open",
+        body=command_body(allow_wake=False, key="frunk-no-wake"), sign=True,
+    )
+    assert status == 409 and payload["error"] == "vehicle_asleep"
+    server.state.vehicle.asleep = False
+    server.state.vehicle.frunk_available = False
+    status, payload, _ = client.request(
+        "POST", "/v1/commands/frunk_open", body=command_body(key="frunk-unavail"), sign=True
+    )
+    assert status == 409 and payload["error"] == "frunk_unavailable"
+    assert server.state.vehicle.frunk_open is False

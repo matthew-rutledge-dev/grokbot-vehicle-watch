@@ -54,6 +54,7 @@ COMMAND_ALLOWLIST = frozenset(
         "unlock",
         "trunk_toggle",
         "garage_homelink",
+        "frunk_open",
     }
 )
 
@@ -202,6 +203,7 @@ class VehicleState:
     trunk_open: bool = False
     frunk_open: bool = False
     homelink_available: bool = True
+    frunk_available: bool = True
     cabin_setpoint_c: float = TEMP_C_DEFAULT
 
 
@@ -607,6 +609,11 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                         request_id,
                     )
                     return
+            elif action == "frunk_open":
+                if not vehicle.frunk_available:
+                    self._send_error_json(409, "frunk_unavailable", "Frunk is unavailable.", request_id)
+                    return
+                vehicle.frunk_open = True
 
             vehicle.updated_at_epoch = now
             hits.append(now)

@@ -29,6 +29,7 @@ The watch client keys off the `error` string. HTTP status is informational.
 | `rate_limited` | 429 | Enroll, status, or command rate limit; honor `Retry-After` when present |
 | `vehicle_asleep` | 409 | Command requested with `allow_wake: false` while the vehicle is asleep |
 | `homelink_unavailable` | 409 | `garage_homelink` requested while the HomeLink entity is missing, `unavailable`, or `unknown`; nothing is pressed |
+| `frunk_unavailable` | 409 | `frunk_open` requested while the frunk entity is missing, `unavailable`, or `unknown`; nothing is opened |
 | `upstream_error` | 502 | Gateway or vehicle upstream failure |
 
 `timestamp_skew` responses include `server_time` (ISO-8601 UTC) so the client can refresh its clock offset. Every response should include an HTTP `Date` header.
@@ -173,6 +174,7 @@ Signed. `{action}` must be one of:
 - `unlock`
 - `trunk_toggle` (rear trunk only)
 - `garage_homelink` (trigger the vehicle's HomeLink)
+- `frunk_open` (open the frunk only; the frunk must be closed manually)
 
 Any other action returns `403` with `command_not_allowed`.
 
@@ -192,6 +194,15 @@ Request body:
 | HomeLink entity is missing, `unavailable`, or `unknown` | 409 | `homelink_unavailable` |
 | Vehicle is asleep and `allow_wake` is `false` | 409 | `vehicle_asleep` |
 | Home Assistant or the vehicle returns an error, including when the vehicle is not near a configured HomeLink location | 502 | `upstream_error` |
+
+`frunk_open` opens the frunk through Home Assistant `cover.open_cover` on `cover.<entity_prefix>_frunk`. Before opening, the gateway reads the cached Home Assistant state of that entity. If the frunk is already `open` or `opening`, the gateway returns the normal `200 OK` response without sending a command to Home Assistant. It uses the same signing, rate limits, idempotency, `allow_wake`, and response shape as the other commands. There is no `frunk_close` or `frunk_toggle` action; both return `403 command_not_allowed`.
+
+| Condition | HTTP status | Error |
+|---|---|---|
+| Missing or invalid signature | 401 | `invalid_signature` |
+| Frunk entity is missing, `unavailable`, or `unknown` | 409 | `frunk_unavailable` |
+| Vehicle is asleep and `allow_wake` is `false` | 409 | `vehicle_asleep` |
+| Home Assistant or the vehicle returns an error | 502 | `upstream_error` |
 
 `climate_on` may include `"temp_c": 20.5`. The gateway clamps `temp_c` to `15.0..28.0` and defaults to `20.5` when the field is omitted.
 
