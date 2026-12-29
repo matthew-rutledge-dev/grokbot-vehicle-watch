@@ -616,3 +616,54 @@ def test_garage_homelink_asleep_requires_wake(gateway) -> None:
         sign=True,
     )
     assert status == 200 and payload["woke_car"] is True
+
+
+def test_garage_homelink_unavailable_returns_409(gateway, monkeypatch) -> None:
+    _, client, clock = gateway
+    enroll_ok(client)
+
+    toggle_status, toggle_payload, _ = client.request(
+        "POST",
+        "/admin/homelink",
+        body=json.dumps({"available": False}).encode("utf-8"),
+    )
+    assert toggle_status == 200
+    assert toggle_payload["homelink_available"] is False
+
+    status, payload, _ = client.request(
+        "POST",
+        "/v1/commands/garage_homelink",
+        body=command_body(key="homelink-unavail-1"),
+        sign=True,
+    )
+    assert status == 409
+    assert payload["ok"] is False
+    assert payload["error"] == "homelink_unavailable"
+
+    # Re-enabling HomeLink restores 200 OK.
+    clock.advance(6)
+    toggle_status, toggle_payload, _ = client.request(
+        "POST",
+        "/admin/homelink",
+        body=json.dumps({"available": True}).encode("utf-8"),
+    )
+    assert toggle_status == 200
+    assert toggle_payload["homelink_available"] is True
+
+    status, payload, _ = client.request(
+        "POST",
+        "/v1/commands/garage_homelink",
+        body=command_body(key="homelink-avail-2"),
+        sign=True,
+    )
+    assert status == 200
+    assert payload["ok"] is True
+    assert payload["action"] == "garage_homelink"
+
+    # Env var MOCK_HOMELINK_UNAVAILABLE=1 also starts with HomeLink unavailable.
+    monkeypatch.setenv("MOCK_HOMELINK_UNAVAILABLE", "1")
+    env_server = build_server(port=0)
+    try:
+        assert env_server.state.vehicle.homelink_available is False
+    finally:
+        env_server.server_close()

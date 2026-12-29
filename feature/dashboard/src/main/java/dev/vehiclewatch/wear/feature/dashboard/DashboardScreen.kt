@@ -1,16 +1,26 @@
 package dev.vehiclewatch.wear.feature.dashboard
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import dev.vehiclewatch.wear.core.data.ConfirmGuardMode
@@ -25,6 +35,22 @@ fun DashboardScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val pending = state.pendingConfirmation
+    if (pending != null) {
+        ConfirmGuardOverlay(
+            pending = pending,
+            confirmGuardMode = state.confirmGuardMode,
+            inFlight = state.inFlight,
+            banner = state.banner,
+            onConfirmHold = viewModel::confirmPendingHold,
+            onHoldCancelled = viewModel::onPendingHoldCancelled,
+            onConfirmTwoTap = viewModel::confirmPendingTwoTap,
+            onCancel = viewModel::cancelPending,
+            modifier = modifier,
+        )
+        return
+    }
+
     val scrollState = rememberTransformingLazyColumnState()
     ScreenScaffold(scrollState = scrollState, modifier = modifier) { contentPadding ->
         TransformingLazyColumn(
@@ -41,47 +67,89 @@ fun DashboardScreen(
                 }
             }
             item { StatusChip(state) }
-            item { OverrideRow(state.override, viewModel::setOverride) }
-            state.pendingConfirmation?.let { pending ->
+            state.banner?.let { banner ->
                 item {
                     Text(
-                        text = "Confirm ${pending.label}",
+                        text = banner,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp),
                     )
                 }
-                item {
-                    if (state.confirmGuardMode == ConfirmGuardMode.HOLD_TO_CONFIRM) {
-                        HoldToConfirmButton(
-                            label = pending.label,
-                            onConfirmed = viewModel::confirmPendingHold,
-                            enabled = !state.inFlight,
-                        )
-                    } else {
-                        TwoTapConfirmButton(
-                            label = pending.label,
-                            armed = pending.twoTapArmed,
-                            onTap = viewModel::confirmPendingTwoTap,
-                            enabled = !state.inFlight,
-                        )
-                    }
-                }
-                item {
-                    FilledTonalButton(onClick = viewModel::cancelPending, modifier = Modifier.fillMaxWidth()) {
-                        Text("Cancel")
-                    }
-                }
             }
+            item { OverrideRow(state.override, viewModel::setOverride) }
             state.primaryActions.forEach { action ->
                 item { ActionButton(action, state, viewModel, onOpenVoice, onOpenSettings) }
             }
             state.quickActions.forEach { action ->
                 item { ActionButton(action, state, viewModel, onOpenVoice, onOpenSettings, tonal = true) }
             }
-            state.banner?.let { banner ->
-                item {
-                    Text(text = banner, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                }
+        }
+    }
+}
+
+@Composable
+fun ConfirmGuardOverlay(
+    pending: PendingConfirmation,
+    confirmGuardMode: ConfirmGuardMode,
+    inFlight: Boolean,
+    banner: String?,
+    onConfirmHold: () -> Unit,
+    onHoldCancelled: () -> Unit,
+    onConfirmTwoTap: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = "Confirm ${pending.label}",
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            if (confirmGuardMode == ConfirmGuardMode.HOLD_TO_CONFIRM) {
+                HoldToConfirmButton(
+                    label = pending.label,
+                    onConfirmed = onConfirmHold,
+                    onHoldCancelled = onHoldCancelled,
+                    enabled = !inFlight,
+                )
+            } else {
+                TwoTapConfirmButton(
+                    label = pending.label,
+                    armed = pending.twoTapArmed,
+                    onTap = onConfirmTwoTap,
+                    enabled = !inFlight,
+                )
+            }
+            if (!banner.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = banner,
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            FilledTonalButton(
+                onClick = onCancel,
+                modifier = Modifier.fillMaxWidth(0.7f),
+            ) {
+                Text("Cancel")
             }
         }
     }
@@ -134,6 +202,7 @@ private fun ActionButton(
         DashboardAction.LOCK -> "Lock"
         DashboardAction.UNLOCK -> "Unlock"
         DashboardAction.REAR_TRUNK -> "Rear trunk"
+        DashboardAction.GARAGE -> "Garage"
         DashboardAction.CACHED_STATUS -> statusDetail(state)
         DashboardAction.CLIMATE -> if (state.climateOn) "Climate off" else "Preheat / Climate"
         DashboardAction.DEFROST -> if (state.defrostOn) "Defrost off" else "Defrost"
@@ -145,6 +214,7 @@ private fun ActionButton(
             DashboardAction.LOCK -> viewModel.onLock()
             DashboardAction.UNLOCK -> viewModel.onUnlock()
             DashboardAction.REAR_TRUNK -> viewModel.onRearTrunk()
+            DashboardAction.GARAGE -> viewModel.onGarage()
             DashboardAction.CACHED_STATUS -> viewModel.refreshCachedStatus()
             DashboardAction.CLIMATE -> viewModel.onClimateToggle()
             DashboardAction.DEFROST -> viewModel.onDefrostToggle()

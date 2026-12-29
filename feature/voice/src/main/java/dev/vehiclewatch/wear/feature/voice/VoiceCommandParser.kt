@@ -53,6 +53,17 @@ object VoiceCommandParser {
         val wantsUnlock = "unlock" in tokens || containsAny(text, "open the doors", "open doors")
         val wantsLock = "lock" in tokens || containsAny(text, "lock the car", "lock car", "lock doors")
         val wantsTrunk = containsAny(text, "rear trunk", "open trunk", "close trunk", "toggle trunk", "trunk")
+        val wantsGarage = containsAny(
+            text,
+            "open the garage",
+            "close the garage",
+            "open garage",
+            "close garage",
+            "garage door",
+            "trigger garage",
+            "homelink",
+            "home link",
+        )
         val climateOff = containsAny(text, "climate off", "turn off climate", "stop climate", "stop preheat", "preheat off")
         val climateOn = containsAny(
             text,
@@ -71,6 +82,7 @@ object VoiceCommandParser {
             if (wantsUnlock) add("unlock")
             if (wantsLock) add("lock")
             if (wantsTrunk) add("trunk")
+            if (wantsGarage) add("garage_homelink")
             if (climateOn) add("climate_on")
             if (climateOff) add("climate_off")
             if (defrostOn) add("defrost_on")
@@ -84,6 +96,7 @@ object VoiceCommandParser {
             "unlock" -> VoiceParseResult.Command(CommandAction.UNLOCK)
             "lock" -> VoiceParseResult.Command(CommandAction.LOCK)
             "trunk" -> VoiceParseResult.Command(CommandAction.TRUNK_TOGGLE)
+            "garage_homelink" -> VoiceParseResult.Command(CommandAction.GARAGE_HOMELINK)
             "climate_on" -> VoiceParseResult.Command(CommandAction.CLIMATE_ON)
             "climate_off" -> VoiceParseResult.Command(CommandAction.CLIMATE_OFF)
             "defrost_on" -> VoiceParseResult.Command(CommandAction.DEFROST_ON)

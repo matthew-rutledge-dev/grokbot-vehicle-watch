@@ -12,6 +12,7 @@ enum class CommandAction(val pathSegment: String) {
     LOCK("lock"),
     UNLOCK("unlock"),
     TRUNK_TOGGLE("trunk_toggle"),
+    GARAGE_HOMELINK("garage_homelink"),
     ;
 
     companion object {

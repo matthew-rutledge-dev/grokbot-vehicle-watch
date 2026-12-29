@@ -6,8 +6,12 @@ import dev.vehiclewatch.wear.core.data.WatchPreferences
 import dev.vehiclewatch.wear.core.model.CommandAction
 import dev.vehiclewatch.wear.feature.dashboard.CommandOutcome
 import dev.vehiclewatch.wear.feature.dashboard.PendingConfirmation
+import dev.vehiclewatch.wear.feature.dashboard.TWO_TAP_TIMEOUT_MS
 import dev.vehiclewatch.wear.feature.dashboard.VehicleCommandExecutor
+import dev.vehiclewatch.wear.feature.dashboard.VehicleWatchLog
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,9 +38,11 @@ class VoiceViewModel(
     private val speaker: SpeechSpeaker,
     private val scope: CoroutineScope,
     private val audioPermissionGranted: () -> Boolean = { true },
+    private val twoTapTimeoutMs: Long = TWO_TAP_TIMEOUT_MS,
 ) {
     private val mutableState = MutableStateFlow(VoiceUiState())
     val state: StateFlow<VoiceUiState> = mutableState.asStateFlow()
+    private var twoTapTimeoutJob: Job? = null
 
     init {
         scope.launch { reloadPreferences() }
@@ -91,24 +97,57 @@ class VoiceViewModel(
 
     fun confirmPendingHold() {
         val pending = mutableState.value.pendingConfirmation ?: return
+        twoTapTimeoutJob?.cancel()
+        twoTapTimeoutJob = null
+        VehicleWatchLog.info("guard_completed action=${pending.action.pathSegment} mode=hold source=voice")
         execute(pending.action)
+    }
+
+    fun onPendingHoldCancelled() {
+        val pending = mutableState.value.pendingConfirmation ?: return
+        VehicleWatchLog.info("guard_cancelled action=${pending.action.pathSegment} reason=released_early source=voice")
+        mutableState.update { it.copy(banner = "Hold longer to confirm ${pending.label}.") }
     }
 
     fun confirmPendingTwoTap() {
         val pending = mutableState.value.pendingConfirmation ?: return
         if (!pending.twoTapArmed) {
+            VehicleWatchLog.info("guard_armed action=${pending.action.pathSegment} mode=two_tap source=voice")
             mutableState.update {
                 it.copy(
                     pendingConfirmation = pending.copy(twoTapArmed = true),
                     banner = "Tap again to confirm ${pending.label}.",
                 )
             }
+            twoTapTimeoutJob?.cancel()
+            twoTapTimeoutJob = scope.launch {
+                delay(twoTapTimeoutMs)
+                val current = mutableState.value.pendingConfirmation
+                if (current != null && current.action == pending.action && current.twoTapArmed) {
+                    VehicleWatchLog.info("guard_cancelled action=${pending.action.pathSegment} reason=two_tap_timeout source=voice")
+                    mutableState.update {
+                        it.copy(
+                            pendingConfirmation = current.copy(twoTapArmed = false),
+                            banner = "${pending.label} confirmation timed out. Tap again.",
+                        )
+                    }
+                }
+            }
             return
         }
+        twoTapTimeoutJob?.cancel()
+        twoTapTimeoutJob = null
+        VehicleWatchLog.info("guard_completed action=${pending.action.pathSegment} mode=two_tap source=voice")
         execute(pending.action)
     }
 
     fun cancelPending() {
+        twoTapTimeoutJob?.cancel()
+        twoTapTimeoutJob = null
+        val pending = mutableState.value.pendingConfirmation
+        if (pending != null) {
+            VehicleWatchLog.info("guard_cancelled action=${pending.action.pathSegment} reason=user_cancelled source=voice")
+        }
         mutableState.update { it.copy(pendingConfirmation = null, banner = "Cancelled.") }
     }
 
@@ -126,24 +165,34 @@ class VoiceViewModel(
     }
 
     private fun requestCommand(action: CommandAction) {
+        VehicleWatchLog.info("action_requested action=${action.pathSegment} source=voice")
         if (!deviceSecurity.isDeviceSecure()) {
+            VehicleWatchLog.info("guard_cancelled action=${action.pathSegment} reason=wrist_lock_missing source=voice")
             val message = "Set a watch screen lock before sending commands."
             mutableState.update { it.copy(banner = message) }
             speakIfEnabled(message)
             return
         }
         if (deviceSecurity.isDeviceLocked()) {
+            VehicleWatchLog.info("guard_cancelled action=${action.pathSegment} reason=watch_locked source=voice")
             val message = "Unlock the watch before sending commands."
             mutableState.update { it.copy(banner = message) }
             speakIfEnabled(message)
             return
         }
         if (VehicleCommandExecutor.isHighRisk(action)) {
-            val label = if (action == CommandAction.UNLOCK) "Unlock" else "Rear trunk"
+            val label = when (action) {
+                CommandAction.UNLOCK -> "Unlock"
+                CommandAction.TRUNK_TOGGLE -> "Rear trunk"
+                CommandAction.GARAGE_HOMELINK -> "Garage"
+                else -> action.pathSegment
+            }
+            val mode = mutableState.value.confirmGuardMode
+            VehicleWatchLog.info("guard_armed action=${action.pathSegment} mode=${mode.name.lowercase()} source=voice")
             mutableState.update {
                 it.copy(
                     pendingConfirmation = PendingConfirmation(action, label),
-                    banner = "Confirm $label on the watch. Voice never unlocks or opens the trunk by itself.",
+                    banner = "Confirm $label on the watch.",
                 )
             }
             speakIfEnabled("Confirm $label on the watch.")
@@ -154,6 +203,7 @@ class VoiceViewModel(
 
     private fun execute(action: CommandAction) {
         if (mutableState.value.inFlight || executor.isInFlight()) {
+            VehicleWatchLog.info("guard_cancelled action=${action.pathSegment} reason=busy source=voice")
             mutableState.update { it.copy(banner = "Command already in progress.") }
             return
         }
