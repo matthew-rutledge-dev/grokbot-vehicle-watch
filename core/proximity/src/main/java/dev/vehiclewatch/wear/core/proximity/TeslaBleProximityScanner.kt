@@ -113,7 +113,9 @@ class TeslaBleProximityScanner(
         }
         started = true
         val mode = if (burst) BleScanMode.LOW_LATENCY_BURST else BleScanMode.LOW_POWER
-        val startedScan = runCatching { environment.startScan(mode, sink) }.getOrDefault(false)
+        val startedScan = runCatching { environment.startScan(mode, sink) }
+            .onFailure { BleScanLog.warn("start", it) }
+            .getOrDefault(false)
         if (!startedScan) {
             started = false
             mutableStatus.value = BleScannerStatus(
@@ -142,7 +144,10 @@ class TeslaBleProximityScanner(
 
     private fun switchToLowPower() {
         runCatching { environment.stopScan(sink) }
-        val startedScan = runCatching { environment.startScan(BleScanMode.LOW_POWER, sink) }.getOrDefault(false)
+            .onFailure { BleScanLog.warn("stop", it) }
+        val startedScan = runCatching { environment.startScan(BleScanMode.LOW_POWER, sink) }
+            .onFailure { BleScanLog.warn("start", it) }
+            .getOrDefault(false)
         mutableStatus.value = if (startedScan) {
             BleScannerStatus(BleScanReadiness.READY, BleScanMode.LOW_POWER, scanning = true)
         } else {
@@ -156,6 +161,7 @@ class TeslaBleProximityScanner(
         burstJob?.cancel()
         burstJob = null
         runCatching { environment.stopScan(sink) }
+            .onFailure { BleScanLog.warn("stop", it) }
     }
 }
 
@@ -213,9 +219,11 @@ class AndroidBleEnvironment(
             activeCallback = scanCallback
             activeSink = callback
             true
-        } catch (_: SecurityException) {
+        } catch (e: SecurityException) {
+            BleScanLog.warn("start", e)
             false
-        } catch (_: IllegalStateException) {
+        } catch (e: IllegalStateException) {
+            BleScanLog.warn("start", e)
             false
         }
     }
@@ -227,10 +235,12 @@ class AndroidBleEnvironment(
         if (scanner != null && scanCallback != null && (activeSink == null || activeSink === callback)) {
             try {
                 scanner.stopScan(scanCallback)
-            } catch (_: SecurityException) {
+            } catch (e: SecurityException) {
                 // Permission revoked while scanning; treat as stopped.
-            } catch (_: IllegalStateException) {
+                BleScanLog.warn("stop", e)
+            } catch (e: IllegalStateException) {
                 // Adapter already off.
+                BleScanLog.warn("stop", e)
             }
         }
         if (activeSink === callback || callback === activeSink) {
