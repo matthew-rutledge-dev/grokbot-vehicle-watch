@@ -10,12 +10,15 @@ import dev.vehiclewatch.wear.core.data.ProximityOverride
 import dev.vehiclewatch.wear.core.data.WatchPreferences
 import dev.vehiclewatch.wear.core.proximity.ProximitySnapshot
 import dev.vehiclewatch.wear.core.proximity.WatchLocationSource
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class SettingsUiState(
     val vehicleAlias: String = "",
@@ -41,6 +44,7 @@ class SettingsViewModel(
     private val proximity: StateFlow<ProximitySnapshot>,
     private val wipeLocalEnrollment: suspend () -> Unit,
     private val scope: CoroutineScope,
+    private val backgroundDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
     private val mutableState = MutableStateFlow(SettingsUiState())
@@ -89,7 +93,7 @@ class SettingsViewModel(
                 mutableState.update { it.copy(banner = "Location permission is required to save a parked spot.") }
                 return@launch
             }
-            val fix = locationSource.lastKnownFix()
+            val fix = withContext(backgroundDispatcher) { locationSource.lastKnownFix() }
             if (fix == null) {
                 mutableState.update { it.copy(banner = "No watch location is available yet.") }
                 return@launch
@@ -123,7 +127,7 @@ class SettingsViewModel(
 
     fun confirmUnenroll() {
         scope.launch {
-            keyManager.deleteKey()
+            withContext(backgroundDispatcher) { keyManager.deleteKey() }
             wipeLocalEnrollment()
             enrollmentStore.clear()
             mutableState.update {

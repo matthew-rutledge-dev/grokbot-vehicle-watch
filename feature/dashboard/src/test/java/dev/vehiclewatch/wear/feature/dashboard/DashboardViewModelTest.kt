@@ -194,6 +194,7 @@ class DashboardViewModelTest {
             statusCache = statusCache,
             gatewayProvider = { gateway },
             wipeLocalEnrollment = { store.clear() },
+            keystoreDispatcher = (scope.coroutineContext[kotlin.coroutines.ContinuationInterceptor] as kotlinx.coroutines.CoroutineDispatcher),
         )
         return DashboardViewModel(
             deviceSecurity = FakeDeviceSecurity(),

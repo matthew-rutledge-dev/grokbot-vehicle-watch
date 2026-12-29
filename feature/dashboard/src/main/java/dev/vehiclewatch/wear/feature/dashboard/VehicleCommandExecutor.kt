@@ -14,6 +14,9 @@ import dev.vehiclewatch.wear.core.model.StatusResponse
 import dev.vehiclewatch.wear.core.network.GatewayApi
 import dev.vehiclewatch.wear.core.network.GatewayFailureKind
 import dev.vehiclewatch.wear.core.network.GatewayResult
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -43,6 +46,7 @@ class VehicleCommandExecutor(
     private val gatewayProvider: suspend () -> GatewayApi?,
     private val wipeLocalEnrollment: suspend () -> Unit,
     private val uuidFactory: () -> String = { UUID.randomUUID().toString() },
+    private val keystoreDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val inFlight = AtomicBoolean(false)
 
@@ -100,7 +104,7 @@ class VehicleCommandExecutor(
     }
 
     suspend fun wipeEnrollment() {
-        keyManager.deleteKey()
+        withContext(keystoreDispatcher) { keyManager.deleteKey() }
         wipeLocalEnrollment()
         enrollmentStore.clear()
         statusCache.clear()

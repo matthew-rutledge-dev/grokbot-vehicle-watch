@@ -1,5 +1,6 @@
 package dev.vehiclewatch.wear.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -7,9 +8,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material3.AppScaffold
+import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
@@ -34,10 +37,48 @@ fun VehicleWatchApp(
     onRequestAudioPermission: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // null until the stored enrollment has been read off the main thread.
+    val enrolled by container.enrolled.collectAsStateWithLifecycle()
+    val startEnrolled = enrolled
+    if (startEnrolled == null) {
+        MaterialTheme {
+            AppScaffold(modifier = modifier.fillMaxSize()) {
+                LaunchLoading()
+            }
+        }
+        return
+    }
+
+    VehicleWatchNavHost(
+        container = container,
+        startEnrolled = startEnrolled,
+        audioPermissionGranted = audioPermissionGranted,
+        onRequestAudioPermission = onRequestAudioPermission,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun LaunchLoading() {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
+    ) {
+        CircularProgressIndicator()
+    }
+}
+
+@Composable
+private fun VehicleWatchNavHost(
+    container: VehicleWatchContainer,
+    startEnrolled: Boolean,
+    audioPermissionGranted: () -> Boolean,
+    onRequestAudioPermission: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val navController = rememberSwipeDismissableNavController()
-    var enrolled by remember { mutableStateOf(container.isEnrolled()) }
     var revokedNotice by remember { mutableStateOf(false) }
-    val start = if (enrolled) Routes.DASHBOARD else Routes.ENROLLMENT
+    val start = if (startEnrolled) Routes.DASHBOARD else Routes.ENROLLMENT
 
     MaterialTheme {
         AppScaffold(modifier = modifier.fillMaxSize()) {
@@ -53,7 +94,7 @@ fun VehicleWatchApp(
                     EnrollmentScreen(viewModel = viewModel)
                     LaunchedEffect(state.enrolled) {
                         if (state.enrolled) {
-                            enrolled = true
+                            container.setEnrolled(true)
                             revokedNotice = false
                             navController.navigate(Routes.DASHBOARD) {
                                 popUpTo(Routes.ENROLLMENT) { inclusive = true }
@@ -71,7 +112,7 @@ fun VehicleWatchApp(
                     )
                     LaunchedEffect(state.revoked) {
                         if (state.revoked) {
-                            enrolled = false
+                            container.setEnrolled(false)
                             revokedNotice = true
                             navController.navigate(Routes.ENROLLMENT) {
                                 popUpTo(Routes.DASHBOARD) { inclusive = true }
@@ -90,7 +131,7 @@ fun VehicleWatchApp(
                     )
                     LaunchedEffect(state.revoked) {
                         if (state.revoked) {
-                            enrolled = false
+                            container.setEnrolled(false)
                             revokedNotice = true
                             navController.navigate(Routes.ENROLLMENT) {
                                 popUpTo(Routes.DASHBOARD) { inclusive = true }
@@ -104,7 +145,7 @@ fun VehicleWatchApp(
                     SettingsScreen(viewModel = viewModel)
                     LaunchedEffect(state.unenrolled) {
                         if (state.unenrolled) {
-                            enrolled = false
+                            container.setEnrolled(false)
                             revokedNotice = false
                             navController.navigate(Routes.ENROLLMENT) {
                                 popUpTo(Routes.DASHBOARD) { inclusive = true }

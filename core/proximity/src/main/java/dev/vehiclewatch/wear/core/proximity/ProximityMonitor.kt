@@ -4,6 +4,9 @@ import android.content.Context
 import dev.vehiclewatch.wear.core.data.ParkingStore
 import dev.vehiclewatch.wear.core.model.ProximityState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -36,8 +39,20 @@ class IdleProximityMonitor : ProximityMonitor {
  */
 class DefaultProximityMonitor(
     private val repository: ProximityRepository,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
 ) : ProximityMonitor {
+    // Start/stop commands run in call order on a background thread, so BLE scan setup and
+    // teardown (binder calls) never run on the main thread from Activity onStart/onStop.
+    private val commands = Channel<Boolean>(Channel.UNLIMITED)
+
+    init {
+        scope.launch(Dispatchers.Default) {
+            for (start in commands) {
+                runCatching { if (start) repository.start() else repository.stop() }
+            }
+        }
+    }
+
     override val state: StateFlow<ProximityState> = repository.snapshot
         .map { it.state }
         .stateIn(scope, SharingStarted.Eagerly, ProximityState.UNKNOWN)
@@ -45,11 +60,11 @@ class DefaultProximityMonitor(
     val snapshot: StateFlow<ProximitySnapshot> = repository.snapshot
 
     override fun start() {
-        repository.start()
+        commands.trySend(true)
     }
 
     override fun stop() {
-        repository.stop()
+        commands.trySend(false)
     }
 
     companion object {
