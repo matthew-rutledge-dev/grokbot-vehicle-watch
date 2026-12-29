@@ -727,3 +727,93 @@ def test_frunk_open_unavailable_and_asleep(gateway) -> None:
     )
     assert status == 409 and payload["error"] == "frunk_unavailable"
     assert server.state.vehicle.frunk_open is False
+
+
+ADDITIONAL_CONTROLS = [
+    ("flash_lights", "flash_lights"),
+    ("honk_horn", "honk_horn"),
+    ("charge_port_open", "charge_port"),
+    ("charge_port_close", "charge_port"),
+    ("charge_start", "charge"),
+    ("charge_stop", "charge"),
+    ("sentry_on", "sentry"),
+    ("sentry_off", "sentry"),
+    ("windows_vent", "windows"),
+    ("windows_close", "windows"),
+    ("seat_heat_driver", "seat_heat"),
+    ("steering_wheel_heat_on", "steering_wheel_heat"),
+    ("steering_wheel_heat_off", "steering_wheel_heat"),
+]
+
+
+def additional_body(action, key, **extra):
+    payload = json.loads(command_body(key=key))
+    if action == "seat_heat_driver":
+        payload["level"] = 2
+    payload.update(extra)
+    return json.dumps(payload).encode()
+
+
+@pytest.mark.parametrize("action,family", ADDITIONAL_CONTROLS)
+def test_additional_control_success_idempotency_and_unavailable(gateway, action, family) -> None:
+    server, client, clock = gateway
+    enroll_ok(client)
+    path = "/v1/commands/" + action
+    body = additional_body(action, "additional-1")
+    status, payload, _ = client.request("POST", path, body=body, sign=True)
+    assert status == 200 and payload["ok"] is True and payload["action"] == action
+    status, retry, _ = client.request("POST", path, body=body, sign=True)
+    assert status == 200 and retry["request_id"] == payload["request_id"]
+
+    v = server.state.vehicle
+    if action in ("flash_lights", "honk_horn"):
+        assert v.controls[action] == 1
+    elif action == "seat_heat_driver":
+        assert v.controls[action] == 2
+    elif action in ("sentry_on", "sentry_off"):
+        assert v.sentry_on is (action == "sentry_on")
+    else:
+        assert v.controls[family] is (action not in (
+            "charge_port_close", "charge_stop", "windows_close", "steering_wheel_heat_off"))
+
+    clock.advance(6)
+    status, toggled, _ = client.request(
+        "POST", "/admin/controls", body=json.dumps({"family": family}).encode())
+    assert status == 200 and toggled["available"] is False
+    status, payload, _ = client.request("POST", path, body=additional_body(action, "additional-2"), sign=True)
+    assert status == 409 and payload["error"] == family + "_unavailable"
+
+    status, toggled, _ = client.request(
+        "POST", "/admin/controls", body=json.dumps({"family": family, "available": True}).encode())
+    assert status == 200 and toggled["available"] is True
+    status, payload, _ = client.request("POST", path, body=additional_body(action, "additional-2"), sign=True)
+    assert status == 200
+
+
+@pytest.mark.parametrize("level", [None, -1, 4, "1", 1.5, True])
+def test_additional_seat_heat_rejects_invalid_level(gateway, level) -> None:
+    _, client, _ = gateway
+    enroll_ok(client)
+    payload = json.loads(command_body(key="seat-invalid"))
+    if level is not None:
+        payload["level"] = level
+    status, result, _ = client.request(
+        "POST", "/v1/commands/seat_heat_driver", body=json.dumps(payload).encode(), sign=True)
+    assert status == 400 and result["error"] == "upstream_error"
+
+
+def test_additional_controls_auth_sleep_and_unknown_action(gateway) -> None:
+    server, client, _ = gateway
+    enroll_ok(client)
+    body = additional_body("honk_horn", "additional-auth")
+    status, payload, _ = client.request("POST", "/v1/commands/honk_horn", body=body)
+    assert status == 401 and payload["error"] == "invalid_signature"
+    server.state.vehicle.asleep = True
+    status, payload, _ = client.request(
+        "POST", "/v1/commands/honk_horn",
+        body=additional_body("honk_horn", "additional-asleep", allow_wake=False), sign=True)
+    assert status == 409 and payload["error"] == "vehicle_asleep"
+    status, payload, _ = client.request(
+        "POST", "/v1/commands/seat_heat_passenger",
+        body=additional_body("seat_heat_passenger", "additional-unknown"), sign=True)
+    assert status == 403 and payload["error"] == "command_not_allowed"

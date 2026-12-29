@@ -30,6 +30,14 @@ The watch client keys off the `error` string. HTTP status is informational.
 | `vehicle_asleep` | 409 | Command requested with `allow_wake: false` while the vehicle is asleep |
 | `homelink_unavailable` | 409 | `garage_homelink` requested while the HomeLink entity is missing, `unavailable`, or `unknown`; nothing is pressed |
 | `frunk_unavailable` | 409 | `frunk_open` requested while the frunk entity is missing, `unavailable`, or `unknown`; nothing is opened |
+| `flash_lights_unavailable` | 409 | Flash lights control is missing, `unavailable`, or has no usable state; no command is sent |
+| `honk_horn_unavailable` | 409 | Horn control is missing, `unavailable`, or has no usable state; no command is sent |
+| `charge_port_unavailable` | 409 | Charge port control is missing, `unavailable`, or has no usable state; no command is sent |
+| `charge_unavailable` | 409 | Charging control is missing, `unavailable`, or has no usable state; no command is sent |
+| `sentry_unavailable` | 409 | Sentry mode control is missing, `unavailable`, or has no usable state; no command is sent |
+| `windows_unavailable` | 409 | Windows control is missing, `unavailable`, or has no usable state; no command is sent |
+| `seat_heat_unavailable` | 409 | Driver seat heater control is missing, `unavailable`, or has no usable state; no command is sent |
+| `steering_wheel_heat_unavailable` | 409 | Steering wheel heater control is missing, `unavailable`, or has no usable state; no command is sent |
 | `upstream_error` | 502 | Gateway or vehicle upstream failure |
 
 `timestamp_skew` responses include `server_time` (ISO-8601 UTC) so the client can refresh its clock offset. Every response should include an HTTP `Date` header.
@@ -175,6 +183,19 @@ Signed. `{action}` must be one of:
 - `trunk_toggle` (rear trunk only)
 - `garage_homelink` (trigger the vehicle's HomeLink)
 - `frunk_open` (open the frunk only; the frunk must be closed manually)
+- `flash_lights`
+- `honk_horn`
+- `charge_port_open`
+- `charge_port_close`
+- `charge_start`
+- `charge_stop`
+- `sentry_on`
+- `sentry_off`
+- `windows_vent`
+- `windows_close`
+- `seat_heat_driver`
+- `steering_wheel_heat_on`
+- `steering_wheel_heat_off`
 
 Any other action returns `403` with `command_not_allowed`.
 
@@ -222,6 +243,31 @@ Request body:
   "executed_at": "2026-12-26T17:50:05Z"
 }
 ```
+
+### Additional vehicle controls
+
+The following commands use the same signing, rate limits, idempotency, `allow_wake`, and response shape as the other commands. The gateway reads the cached Home Assistant state before sending a command.
+
+| Action | Home Assistant service | Entity | Unavailable error (409) |
+|---|---|---|---|
+| `flash_lights` | `button.press` | `button.<entity_prefix>_flash_lights` | `flash_lights_unavailable` |
+| `honk_horn` | `button.press` | `button.<entity_prefix>_honk_horn` | `honk_horn_unavailable` |
+| `charge_port_open` | `cover.open_cover` | `cover.<entity_prefix>_charge_port_door` | `charge_port_unavailable` |
+| `charge_port_close` | `cover.close_cover` | `cover.<entity_prefix>_charge_port_door` | `charge_port_unavailable` |
+| `charge_start` | `switch.turn_on` | `switch.<entity_prefix>_charge` | `charge_unavailable` |
+| `charge_stop` | `switch.turn_off` | `switch.<entity_prefix>_charge` | `charge_unavailable` |
+| `sentry_on` | `switch.turn_on` | `switch.<entity_prefix>_sentry_mode` | `sentry_unavailable` |
+| `sentry_off` | `switch.turn_off` | `switch.<entity_prefix>_sentry_mode` | `sentry_unavailable` |
+| `windows_vent` | `cover.open_cover` | `cover.<entity_prefix>_windows` | `windows_unavailable` |
+| `windows_close` | `cover.close_cover` | `cover.<entity_prefix>_windows` | `windows_unavailable` |
+| `seat_heat_driver` | `select.select_option` | `select.<entity_prefix>_seat_heater_front_left` | `seat_heat_unavailable` |
+| `steering_wheel_heat_on` | `switch.turn_on` | `switch.<entity_prefix>_steering_wheel_heater` | `steering_wheel_heat_unavailable` |
+| `steering_wheel_heat_off` | `switch.turn_off` | `switch.<entity_prefix>_steering_wheel_heater` | `steering_wheel_heat_unavailable` |
+
+- `seat_heat_driver` requires `"level"` to be an integer from 0 to 3: 0 = off, 1 = low, 2 = medium, 3 = high. The gateway uses the matching value from the select entity's `options` attribute. A missing or invalid level returns `400 upstream_error`.
+- Home Assistant reports a button as `unknown` until it has been pressed. For `flash_lights` and `honk_horn`, the gateway therefore allows a button whose state is `unknown`; `unavailable` buttons still return 409.
+- If the vehicle is asleep and `allow_wake` is `false`, these commands return `409 vehicle_asleep`.
+- A Home Assistant or vehicle error returns `502 upstream_error`.
 
 ## Revocation
 
