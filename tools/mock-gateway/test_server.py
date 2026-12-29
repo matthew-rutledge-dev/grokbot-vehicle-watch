@@ -799,7 +799,7 @@ def test_additional_seat_heat_rejects_invalid_level(gateway, level) -> None:
         payload["level"] = level
     status, result, _ = client.request(
         "POST", "/v1/commands/seat_heat_driver", body=json.dumps(payload).encode(), sign=True)
-    assert status == 400 and result["error"] == "upstream_error"
+    assert status == 400 and result["error"] == "invalid_request"
 
 
 def test_additional_controls_auth_sleep_and_unknown_action(gateway) -> None:

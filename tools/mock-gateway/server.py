@@ -575,7 +575,7 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
         if action == "seat_heat_driver":
             level = payload.get("level")
             if type(level) is not int or not 0 <= level <= 3:
-                self._send_error_json(400, "upstream_error", "level must be an integer from 0 to 3.", request_id)
+                self._send_error_json(400, "invalid_request", "level must be an integer from 0 to 3.", request_id)
                 return
         try:
             temp_c = clamp_temp_c(payload.get("temp_c")) if action == "climate_on" else None
