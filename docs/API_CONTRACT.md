@@ -38,6 +38,7 @@ The watch client keys off the `error` string. HTTP status is informational.
 | `windows_unavailable` | 409 | Windows control is missing, `unavailable`, or has no usable state; no command is sent |
 | `seat_heat_unavailable` | 409 | Driver seat heater control is missing, `unavailable`, or has no usable state; no command is sent |
 | `steering_wheel_heat_unavailable` | 409 | Steering wheel heater control is missing, `unavailable`, or has no usable state; no command is sent |
+| `invalid_request` | 400 | Missing or invalid command parameter (for example, `seat_heat_driver` `level` outside `0..3`) |
 | `upstream_error` | 502 | Gateway or vehicle upstream failure |
 
 `timestamp_skew` responses include `server_time` (ISO-8601 UTC) so the client can refresh its clock offset. Every response should include an HTTP `Date` header.
@@ -264,7 +265,7 @@ The following commands use the same signing, rate limits, idempotency, `allow_wa
 | `steering_wheel_heat_on` | `switch.turn_on` | `switch.<entity_prefix>_steering_wheel_heater` | `steering_wheel_heat_unavailable` |
 | `steering_wheel_heat_off` | `switch.turn_off` | `switch.<entity_prefix>_steering_wheel_heater` | `steering_wheel_heat_unavailable` |
 
-- `seat_heat_driver` requires `"level"` to be an integer from 0 to 3: 0 = off, 1 = low, 2 = medium, 3 = high. The gateway uses the matching value from the select entity's `options` attribute. A missing or invalid level returns `400 upstream_error`.
+- `seat_heat_driver` requires `"level"` to be an integer from 0 to 3: 0 = off, 1 = low, 2 = medium, 3 = high. The gateway uses the matching value from the select entity's `options` attribute. A missing or invalid level returns `400 invalid_request`.
 - Home Assistant reports a button as `unknown` until it has been pressed. For `flash_lights` and `honk_horn`, the gateway therefore allows a button whose state is `unknown`; `unavailable` buttons still return 409.
 - If the vehicle is asleep and `allow_wake` is `false`, these commands return `409 vehicle_asleep`.
 - A Home Assistant or vehicle error returns `502 upstream_error`.
