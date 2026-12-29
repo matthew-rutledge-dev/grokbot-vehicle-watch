@@ -21,6 +21,7 @@ fun VoiceScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val scrollState = rememberTransformingLazyColumnState()
     val pending = state.pendingConfirmation
     if (pending != null) {
         ConfirmGuardOverlay(
@@ -31,13 +32,11 @@ fun VoiceScreen(
             onConfirmHold = viewModel::confirmPendingHold,
             onHoldCancelled = viewModel::onPendingHoldCancelled,
             onConfirmTwoTap = viewModel::confirmPendingTwoTap,
-            onCancel = viewModel::cancelPending,
+            onBack = viewModel::cancelPending,
             modifier = modifier,
         )
         return
     }
-
-    val scrollState = rememberTransformingLazyColumnState()
     ScreenScaffold(scrollState = scrollState, modifier = modifier) { contentPadding ->
         TransformingLazyColumn(
             state = scrollState,

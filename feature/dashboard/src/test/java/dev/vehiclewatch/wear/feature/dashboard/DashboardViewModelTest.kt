@@ -46,12 +46,18 @@ class DashboardViewModelTest {
         val viewModel = viewModel(proximity = proximity, scope = viewModelScope())
         advanceUntilIdle()
         assertEquals(DashboardUiState.NEAR_PRIMARY, viewModel.state.value.primaryActions)
+        assertTrue(DashboardAction.FRUNK in viewModel.state.value.primaryActions)
+        assertEquals(
+            viewModel.state.value.primaryActions.indexOf(DashboardAction.REAR_TRUNK) + 1,
+            viewModel.state.value.primaryActions.indexOf(DashboardAction.FRUNK),
+        )
         assertTrue(DashboardAction.GARAGE in viewModel.state.value.primaryActions)
         assertEquals(ProximityState.NEAR, viewModel.state.value.layout)
 
         proximity.value = ProximitySnapshot(ProximityState.AWAY, ProximitySource.BLE, 0.8f)
         advanceUntilIdle()
         assertEquals(DashboardUiState.AWAY_PRIMARY, viewModel.state.value.primaryActions)
+        assertTrue(DashboardAction.FRUNK in viewModel.state.value.quickActions)
         assertTrue(DashboardAction.GARAGE in viewModel.state.value.quickActions)
         assertEquals(ProximityState.AWAY, viewModel.state.value.layout)
 
@@ -120,14 +126,63 @@ class DashboardViewModelTest {
         assertEquals(commandsAfterInit + 2, gateway.commandCalls)
         assertEquals(CommandAction.TRUNK_TOGGLE, gateway.lastAction)
 
-        viewModel.onGarage()
+        viewModel.onFrunk()
         advanceUntilIdle()
-        assertEquals(CommandAction.GARAGE_HOMELINK, viewModel.state.value.pendingConfirmation?.action)
+        assertEquals(CommandAction.FRUNK_OPEN, viewModel.state.value.pendingConfirmation?.action)
         assertEquals(commandsAfterInit + 2, gateway.commandCalls)
         viewModel.confirmPendingHold()
         advanceUntilIdle()
         assertEquals(commandsAfterInit + 3, gateway.commandCalls)
+        assertEquals(CommandAction.FRUNK_OPEN, gateway.lastAction)
+        assertEquals(true, viewModel.state.value.cachedStatus?.frunkOpen)
+
+        viewModel.onGarage()
+        advanceUntilIdle()
+        assertEquals(CommandAction.GARAGE_HOMELINK, viewModel.state.value.pendingConfirmation?.action)
+        assertEquals(commandsAfterInit + 3, gateway.commandCalls)
+        viewModel.confirmPendingHold()
+        advanceUntilIdle()
+        assertEquals(commandsAfterInit + 4, gateway.commandCalls)
         assertEquals(CommandAction.GARAGE_HOMELINK, gateway.lastAction)
+    }
+
+    @Test
+    fun frunkMapsCommandNotAllowedToClearGatewayMessage() = runTest {
+        val gateway = FakeGatewayApi(
+            commandResult = GatewayResult.Failure(
+                GatewayFailureKind.GATEWAY_ERROR,
+                "Command not allowed",
+                httpStatus = 403,
+                errorCode = GatewayErrorCode.COMMAND_NOT_ALLOWED,
+            ),
+        )
+        val viewModel = viewModel(gateway = gateway, scope = viewModelScope())
+        advanceUntilIdle()
+
+        viewModel.onFrunk()
+        viewModel.confirmPendingHold()
+        advanceUntilIdle()
+
+        assertEquals(CommandAction.FRUNK_OPEN, gateway.lastAction)
+        assertNull(viewModel.state.value.pendingConfirmation)
+        assertTrue(viewModel.state.value.banner!!.contains("gateway", ignoreCase = true))
+    }
+
+    @Test
+    fun backDismissesPendingConfirmationWithoutSending() = runTest {
+        val gateway = FakeGatewayApi()
+        val viewModel = viewModel(gateway = gateway, scope = viewModelScope())
+        advanceUntilIdle()
+
+        viewModel.onFrunk()
+        advanceUntilIdle()
+        assertEquals(CommandAction.FRUNK_OPEN, viewModel.state.value.pendingConfirmation?.action)
+
+        viewModel.cancelPending()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.pendingConfirmation)
+        assertNull(viewModel.state.value.banner)
+        assertEquals(0, gateway.commandCalls)
     }
 
     @Test

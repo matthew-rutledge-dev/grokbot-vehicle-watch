@@ -35,6 +35,7 @@ fun DashboardScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val scrollState = rememberTransformingLazyColumnState()
     val pending = state.pendingConfirmation
     if (pending != null) {
         ConfirmGuardOverlay(
@@ -45,13 +46,11 @@ fun DashboardScreen(
             onConfirmHold = viewModel::confirmPendingHold,
             onHoldCancelled = viewModel::onPendingHoldCancelled,
             onConfirmTwoTap = viewModel::confirmPendingTwoTap,
-            onCancel = viewModel::cancelPending,
+            onBack = viewModel::cancelPending,
             modifier = modifier,
         )
         return
     }
-
-    val scrollState = rememberTransformingLazyColumnState()
     ScreenScaffold(scrollState = scrollState, modifier = modifier) { contentPadding ->
         TransformingLazyColumn(
             state = scrollState,
@@ -99,7 +98,7 @@ fun ConfirmGuardOverlay(
     onConfirmHold: () -> Unit,
     onHoldCancelled: () -> Unit,
     onConfirmTwoTap: () -> Unit,
-    onCancel: () -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -146,10 +145,10 @@ fun ConfirmGuardOverlay(
             }
             Spacer(modifier = Modifier.height(6.dp))
             FilledTonalButton(
-                onClick = onCancel,
+                onClick = onBack,
                 modifier = Modifier.fillMaxWidth(0.7f),
             ) {
-                Text("Cancel")
+                Text("Back")
             }
         }
     }
@@ -202,6 +201,7 @@ private fun ActionButton(
         DashboardAction.LOCK -> "Lock"
         DashboardAction.UNLOCK -> "Unlock"
         DashboardAction.REAR_TRUNK -> "Rear trunk"
+        DashboardAction.FRUNK -> "Frunk"
         DashboardAction.GARAGE -> "Garage"
         DashboardAction.CACHED_STATUS -> statusDetail(state)
         DashboardAction.CLIMATE -> if (state.climateOn) "Climate off" else "Preheat / Climate"
@@ -214,6 +214,7 @@ private fun ActionButton(
             DashboardAction.LOCK -> viewModel.onLock()
             DashboardAction.UNLOCK -> viewModel.onUnlock()
             DashboardAction.REAR_TRUNK -> viewModel.onRearTrunk()
+            DashboardAction.FRUNK -> viewModel.onFrunk()
             DashboardAction.GARAGE -> viewModel.onGarage()
             DashboardAction.CACHED_STATUS -> viewModel.refreshCachedStatus()
             DashboardAction.CLIMATE -> viewModel.onClimateToggle()

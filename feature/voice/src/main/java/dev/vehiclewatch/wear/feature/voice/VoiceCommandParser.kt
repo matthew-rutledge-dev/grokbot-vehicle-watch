@@ -14,8 +14,6 @@ sealed interface VoiceParseResult {
  */
 object VoiceCommandParser {
     private val DISALLOWED = listOf(
-        "frunk",
-        "front trunk",
         "honk",
         "horn",
         "flash",
@@ -52,7 +50,9 @@ object VoiceCommandParser {
         val tokens = text.split(" ")
         val wantsUnlock = "unlock" in tokens || containsAny(text, "open the doors", "open doors")
         val wantsLock = "lock" in tokens || containsAny(text, "lock the car", "lock car", "lock doors")
-        val wantsTrunk = containsAny(text, "rear trunk", "open trunk", "close trunk", "toggle trunk", "trunk")
+        val wantsFrunk = containsAny(text, "open the frunk", "open frunk", "frunk", "front trunk")
+        val trunkText = " $text ".replace(" front trunk ", " ").trim()
+        val wantsTrunk = containsAny(trunkText, "rear trunk", "open trunk", "close trunk", "toggle trunk", "trunk")
         val wantsGarage = containsAny(
             text,
             "open the garage",
@@ -82,6 +82,7 @@ object VoiceCommandParser {
             if (wantsUnlock) add("unlock")
             if (wantsLock) add("lock")
             if (wantsTrunk) add("trunk")
+            if (wantsFrunk) add("frunk_open")
             if (wantsGarage) add("garage_homelink")
             if (climateOn) add("climate_on")
             if (climateOff) add("climate_off")
@@ -96,6 +97,7 @@ object VoiceCommandParser {
             "unlock" -> VoiceParseResult.Command(CommandAction.UNLOCK)
             "lock" -> VoiceParseResult.Command(CommandAction.LOCK)
             "trunk" -> VoiceParseResult.Command(CommandAction.TRUNK_TOGGLE)
+            "frunk_open" -> VoiceParseResult.Command(CommandAction.FRUNK_OPEN)
             "garage_homelink" -> VoiceParseResult.Command(CommandAction.GARAGE_HOMELINK)
             "climate_on" -> VoiceParseResult.Command(CommandAction.CLIMATE_ON)
             "climate_off" -> VoiceParseResult.Command(CommandAction.CLIMATE_OFF)

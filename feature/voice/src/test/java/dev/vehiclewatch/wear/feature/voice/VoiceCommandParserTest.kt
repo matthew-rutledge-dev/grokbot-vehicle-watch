@@ -12,6 +12,10 @@ class VoiceCommandParserTest {
         assertEquals(VoiceParseResult.Command(CommandAction.UNLOCK), VoiceCommandParser.parse("unlock"))
         assertEquals(VoiceParseResult.Command(CommandAction.TRUNK_TOGGLE), VoiceCommandParser.parse("open trunk"))
         assertEquals(VoiceParseResult.Command(CommandAction.TRUNK_TOGGLE), VoiceCommandParser.parse("rear trunk"))
+        assertEquals(VoiceParseResult.Command(CommandAction.FRUNK_OPEN), VoiceCommandParser.parse("open the frunk"))
+        assertEquals(VoiceParseResult.Command(CommandAction.FRUNK_OPEN), VoiceCommandParser.parse("open frunk"))
+        assertEquals(VoiceParseResult.Command(CommandAction.FRUNK_OPEN), VoiceCommandParser.parse("frunk"))
+        assertEquals(VoiceParseResult.Command(CommandAction.FRUNK_OPEN), VoiceCommandParser.parse("front trunk"))
         assertEquals(VoiceParseResult.Command(CommandAction.GARAGE_HOMELINK), VoiceCommandParser.parse("open the garage"))
         assertEquals(VoiceParseResult.Command(CommandAction.GARAGE_HOMELINK), VoiceCommandParser.parse("close the garage"))
         assertEquals(VoiceParseResult.Command(CommandAction.GARAGE_HOMELINK), VoiceCommandParser.parse("garage door"))
@@ -33,7 +37,7 @@ class VoiceCommandParserTest {
 
     @Test
     fun rejectsUnsupportedAndAmbiguousPhrases() {
-        assertTrue(VoiceCommandParser.parse("open frunk") is VoiceParseResult.Rejected)
+        assertTrue(VoiceCommandParser.parse("front trunk and rear trunk") is VoiceParseResult.Rejected)
         assertTrue(VoiceCommandParser.parse("honk the horn") is VoiceParseResult.Rejected)
         assertTrue(VoiceCommandParser.parse("start the car") is VoiceParseResult.Rejected)
         assertTrue(VoiceCommandParser.parse("drive") is VoiceParseResult.Rejected)

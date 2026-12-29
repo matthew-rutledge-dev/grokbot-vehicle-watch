@@ -22,6 +22,7 @@ enum class DashboardAction {
     LOCK,
     UNLOCK,
     REAR_TRUNK,
+    FRUNK,
     GARAGE,
     CACHED_STATUS,
     CLIMATE,
@@ -58,6 +59,7 @@ data class DashboardUiState(
             DashboardAction.LOCK,
             DashboardAction.UNLOCK,
             DashboardAction.REAR_TRUNK,
+            DashboardAction.FRUNK,
             DashboardAction.GARAGE,
         )
         val NEAR_QUICK = listOf(
@@ -71,6 +73,7 @@ data class DashboardUiState(
         val AWAY_QUICK = listOf(
             DashboardAction.LOCK,
             DashboardAction.UNLOCK,
+            DashboardAction.FRUNK,
             DashboardAction.GARAGE,
             DashboardAction.VOICE,
             DashboardAction.SETTINGS,
@@ -133,6 +136,8 @@ class DashboardViewModel(
     fun onUnlock() = requestAction(CommandAction.UNLOCK, "Unlock")
 
     fun onRearTrunk() = requestAction(CommandAction.TRUNK_TOGGLE, "Rear trunk")
+
+    fun onFrunk() = requestAction(CommandAction.FRUNK_OPEN, "Frunk")
 
     fun onGarage() = requestAction(CommandAction.GARAGE_HOMELINK, "Garage")
 
@@ -201,7 +206,7 @@ class DashboardViewModel(
         if (pending != null) {
             VehicleWatchLog.info("guard_cancelled action=${pending.action.pathSegment} reason=user_cancelled")
         }
-        mutableState.update { it.copy(pendingConfirmation = null, banner = "Cancelled.") }
+        mutableState.update { it.copy(pendingConfirmation = null, banner = null) }
     }
 
     fun consumeRevoked(): Boolean = mutableState.value.revoked
@@ -263,6 +268,7 @@ class DashboardViewModel(
                             CommandAction.DEFROST_ON -> status.copy(defrostOn = true)
                             CommandAction.DEFROST_OFF -> status.copy(defrostOn = false)
                             CommandAction.TRUNK_TOGGLE -> status.copy(trunkOpen = !status.trunkOpen)
+                            CommandAction.FRUNK_OPEN -> status.copy(frunkOpen = true)
                             CommandAction.GARAGE_HOMELINK -> status
                         }
                     }
