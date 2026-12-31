@@ -771,6 +771,79 @@ class DashboardViewModelTest {
         assertEquals(received, vm.state.value.statusReceivedAtMs)
     }
 
+
+    @Test
+    fun climateOffRefusalOnHeatAsksToTurnClimateOnFirst() = runTest {
+        val gateway = FakeGatewayApi()
+        val executor = VehicleCommandExecutor(
+            deviceSecurity = FakeDeviceSecurity(),
+            keyManager = FakeWatchKeyManager().also { it.generateKey() },
+            enrollmentStore = InMemoryEnrollmentStore(),
+            statusCache = InMemoryStatusCache(),
+            gatewayProvider = { gateway },
+            wipeLocalEnrollment = {},
+            keystoreDispatcher = coroutineContextDispatcher(),
+        )
+        gateway.commandResult = GatewayResult.Failure(
+            GatewayFailureKind.GATEWAY_ERROR,
+            "Car refused: climate_off",
+            httpStatus = 409,
+            errorCode = GatewayErrorCode.VEHICLE_REFUSED,
+            errorWireValue = "vehicle_refused",
+            reason = "climate_off",
+        )
+        val expected = CommandOutcome.Failed(message = "Turn climate on first.")
+        assertEquals(expected, executor.execute(CommandAction.STEERING_WHEEL_HEAT_ON))
+        for (level in listOf(1, 2, 3)) {
+            assertEquals(expected, executor.execute(CommandAction.SEAT_HEAT_DRIVER, level = level))
+        }
+        // Other refusals keep the generic text, and heat-off refusals are not rewritten.
+        assertEquals(
+            CommandOutcome.Failed(message = "Car refused: climate off"),
+            executor.execute(CommandAction.STEERING_WHEEL_HEAT_OFF),
+        )
+        assertEquals(
+            CommandOutcome.Failed(message = "Car refused: climate off"),
+            executor.execute(CommandAction.SEAT_HEAT_DRIVER, level = 0),
+        )
+        assertEquals(
+            CommandOutcome.Failed(message = "Car refused: climate off"),
+            executor.execute(CommandAction.CLIMATE_ON),
+        )
+        gateway.commandResult = GatewayResult.Failure(
+            GatewayFailureKind.GATEWAY_ERROR,
+            "Vehicle refused.",
+            httpStatus = 409,
+            errorCode = GatewayErrorCode.VEHICLE_REFUSED,
+            errorWireValue = "vehicle_refused",
+            reason = "door_open",
+        )
+        assertEquals(
+            CommandOutcome.Failed(message = "Car refused: a door is open"),
+            executor.execute(CommandAction.STEERING_WHEEL_HEAT_ON),
+        )
+    }
+
+    @Test
+    fun heatOffAndSeatLevelZeroStillSendWhenClimateIsOff() = runTest {
+        val gateway = FakeGatewayApi()
+        val executor = VehicleCommandExecutor(
+            deviceSecurity = FakeDeviceSecurity(),
+            keyManager = FakeWatchKeyManager().also { it.generateKey() },
+            enrollmentStore = InMemoryEnrollmentStore(),
+            statusCache = InMemoryStatusCache(),
+            gatewayProvider = { gateway },
+            wipeLocalEnrollment = {},
+            keystoreDispatcher = coroutineContextDispatcher(),
+        )
+        executor.execute(CommandAction.STEERING_WHEEL_HEAT_OFF)
+        assertEquals(CommandAction.STEERING_WHEEL_HEAT_OFF, gateway.lastAction)
+        executor.execute(CommandAction.SEAT_HEAT_DRIVER, level = 0)
+        assertEquals(CommandAction.SEAT_HEAT_DRIVER, gateway.lastAction)
+        assertEquals(0, gateway.lastRequest?.level)
+        assertEquals(2, gateway.commandCalls)
+    }
+
     private fun viewModel(
         proximity: MutableStateFlow<ProximitySnapshot> = MutableStateFlow(ProximitySnapshot.AwaySafeDefault),
         store: InMemoryEnrollmentStore = InMemoryEnrollmentStore(),

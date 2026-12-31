@@ -117,7 +117,7 @@ class VehicleCommandExecutor(
                             "error_code=${result.errorCode?.wireValue ?: "none"} " +
                             "http=${result.httpStatus ?: 0}",
                     )
-                    mapFailure(result, action = action)
+                    mapFailure(result, action = action, level = level)
                 }
             }
         } catch (_: DeviceLockedException) {
@@ -145,6 +145,7 @@ class VehicleCommandExecutor(
     private suspend fun mapFailure(
         failure: GatewayResult.Failure,
         action: CommandAction?,
+        level: Int? = null,
     ): CommandOutcome {
         if (failure.errorCode == GatewayErrorCode.DEVICE_REVOKED || failure.httpStatus == 401) {
             wipeEnrollment()
@@ -158,7 +159,7 @@ class VehicleCommandExecutor(
             failure.errorWireValue == GatewayErrorCode.VEHICLE_REFUSED.wireValue
         ) {
             return CommandOutcome.Failed(
-                message = dev.vehiclewatch.wear.core.model.vehicleRefusedMessage(failure.reason),
+                message = refusedMessage(failure, action, level),
             )
         }
         if (action == CommandAction.GARAGE_HOMELINK) {
@@ -231,7 +232,7 @@ class VehicleCommandExecutor(
             GatewayErrorCode.FRUNK_UNAVAILABLE -> "Frunk isn't available right now."
             GatewayErrorCode.UPSTREAM_ERROR -> "Car or gateway error, try again."
             GatewayErrorCode.COMMAND_NOT_ALLOWED -> "That command is not allowed."
-            GatewayErrorCode.VEHICLE_REFUSED -> dev.vehiclewatch.wear.core.model.vehicleRefusedMessage(failure.reason)
+            GatewayErrorCode.VEHICLE_REFUSED -> refusedMessage(failure, action, level)
             else -> when (failure.kind) {
                 GatewayFailureKind.NETWORK, GatewayFailureKind.TLS ->
                     "Network error while contacting the gateway."
@@ -245,6 +246,29 @@ class VehicleCommandExecutor(
     }
 
     companion object {
+        const val TURN_CLIMATE_ON_FIRST = "Turn climate on first."
+
+        /**
+         * Seat heat (levels 1-3) and steering wheel heat on need cabin climate running.
+         * Turning them off (steering wheel heat off, seat level 0) does not.
+         */
+        internal fun refusedMessage(
+            failure: GatewayResult.Failure,
+            action: CommandAction?,
+            level: Int?,
+        ): String {
+            val reason = failure.reason.orEmpty()
+                .filterNot { it.isISOControl() }
+                .trim()
+                .lowercase()
+                .replace('-', '_')
+                .replace(' ', '_')
+            val needsClimate = action == CommandAction.STEERING_WHEEL_HEAT_ON ||
+                (action == CommandAction.SEAT_HEAT_DRIVER && level != SeatHeatLevel.OFF.wireValue)
+            if (reason == "climate_off" && needsClimate) return TURN_CLIMATE_ON_FIRST
+            return dev.vehiclewatch.wear.core.model.vehicleRefusedMessage(failure.reason)
+        }
+
         private val ADDITIONAL_CONTROLS = setOf(
             CommandAction.FLASH_LIGHTS,
             CommandAction.HONK_HORN,
