@@ -153,6 +153,15 @@ fun DashboardScreen(
                             SeatHeatRow(MEDIUM_HIGH, viewModel)
                         }
                     }
+                    if (
+                        action == DashboardAction.SEAT_HEAT ||
+                        action == DashboardAction.STEERING_HEAT_ON ||
+                        action == DashboardAction.STEERING_HEAT_OFF
+                    ) {
+                        item(key = "climate-hint-" + action.name, contentType = "climate-hint") {
+                            ClimateRequiredHint(viewModel)
+                        }
+                    }
                     if (list.bannerAction == action) {
                         list.banner?.let { banner ->
                             item(key = "banner", contentType = "banner") { BannerText(banner) }
@@ -396,6 +405,29 @@ internal fun statusSummary(
         ageSeconds.toString() + "s",
     ).joinToString(" · ")
 }
+
+/**
+ * Small hint under the seat heat and steering wheel heat buttons when cached status says
+ * climate is off. The buttons stay visible and enabled; turning heat off still works.
+ */
+@Composable
+private fun ClimateRequiredHint(viewModel: DashboardViewModel) {
+    val climateOff by rememberDashboardSlice(viewModel) {
+        it.cachedStatus != null && !it.climateOn
+    }
+    if (!climateOff) return
+    Text(
+        text = NEEDS_CLIMATE_ON,
+        textAlign = TextAlign.Center,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 2.dp),
+    )
+}
+
+internal const val NEEDS_CLIMATE_ON = "Needs climate on"
 
 private val OFF_LOW = listOf(SeatHeatLevel.OFF, SeatHeatLevel.LOW)
 private val MEDIUM_HIGH = listOf(SeatHeatLevel.MEDIUM, SeatHeatLevel.HIGH)

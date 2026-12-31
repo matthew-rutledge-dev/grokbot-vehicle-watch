@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -473,6 +474,35 @@ class HoldToConfirmUiTest {
         )
         composeRule.onNodeWithText("Layout: Auto").assertDoesNotExist()
         composeRule.onNodeWithText("Cached status").assertDoesNotExist()
+    }
+
+
+    @Test
+    fun climateOffShowsNeedsClimateHintUnderHeatButtonsThatStayEnabled() {
+        val gateway = UiFakeGatewayApi()
+        val vm = buildUiViewModel(gateway = gateway)
+
+        composeRule.setContent {
+            MaterialTheme {
+                DashboardScreen(
+                    viewModel = vm,
+                    onOpenVoice = {},
+                    onOpenSettings = {},
+                    clock = { composeRule.mainClock.currentTime },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        // The fake gateway reports climate off in cached status.
+        assertEquals(false, vm.state.value.climateOn)
+        assertTrue(vm.state.value.cachedStatus != null)
+
+        scrollToDashboardControl("Steering wheel heat off")
+        val hints = composeRule.onAllNodesWithText(NEEDS_CLIMATE_ON)
+        assertEquals(3, hints.fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("Seat heat").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithText("Steering wheel heat on").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithText("Steering wheel heat off").assertIsDisplayed().assertIsEnabled()
     }
 
     private fun scrollToDashboardControl(label: String): SemanticsNodeInteraction {

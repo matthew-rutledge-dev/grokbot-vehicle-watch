@@ -74,3 +74,8 @@
 # Compose: the Compose compiler and libraries bundle consumer rules that preserve
 # composables, saved-state restoration, and navigation. Avoid broad keeps so R8 can optimize UI.
 -keep,allowobfuscation,allowshrinking class * implements androidx.compose.runtime.saveable.Saver
+
+# Operational logging: VehicleWatchLog and the startup timing line use android.util.Log.i and
+# must stay in release builds so field issues can be diagnosed from logcat. Never add an
+# -assumenosideeffects rule for android.util.Log here. scripts/check-release-logs.sh verifies
+# the release APK still contains these logs.
