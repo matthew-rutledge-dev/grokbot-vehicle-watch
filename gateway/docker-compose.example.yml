@@ -1,0 +1,52 @@
+# Copy to docker-compose.yml, and copy .env.example to .env.
+# Loopback only; expose through an HTTPS reverse proxy or tunnel.
+services:
+  vehicle-watch-gateway:
+    build: .
+    image: vehicle-watch-gateway:local
+    container_name: vehicle-watch-gateway
+    restart: unless-stopped
+    user: "10001:10001"
+    ports:
+      - "127.0.0.1:18443:18443"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m,uid=10001,gid=10001
+    volumes:
+      - ${VWG_HOST_DATA_DIR:-./data}:/data
+      # Required for VWG_BACKEND=fleet.
+      - ${VWG_HOST_FLEET_SEED_FILE:-./secrets/fleet_seed.json}:/run/secrets/fleet_seed.json:ro
+      - ${VWG_HOST_FLEET_CA_FILE:-./secrets/tesla-proxy-ca.crt}:/run/secrets/tesla-proxy-ca.crt:ro
+      # Required for VWG_BACKEND=homeassistant.
+      # - ${VWG_HOST_HA_TOKEN_FILE:-./secrets/ha_token}:/run/secrets/ha_token:ro
+    environment:
+      VWG_BACKEND: "${VWG_BACKEND:-fleet}"
+      VWG_COMMANDS_ENABLED: "${VWG_COMMANDS_ENABLED:-1}"
+      VWG_VEHICLE_ALIAS: "${VWG_VEHICLE_ALIAS:-My Vehicle}"
+      HA_BASE_URL: "${HA_BASE_URL:-http://homeassistant.example.com:8123}"
+      HA_TOKEN_FILE: "/run/secrets/ha_token"
+      HA_ENTITY_PREFIX: "${HA_ENTITY_PREFIX:-my_vehicle}"
+      HA_TIMEOUT_SECONDS: "${HA_TIMEOUT_SECONDS:-20}"
+      VWG_FLEET_PROXY_URL: "${VWG_FLEET_PROXY_URL:-https://tesla-proxy.example.com:4443}"
+      VWG_FLEET_PROXY_CA_FILE: "/run/secrets/tesla-proxy-ca.crt"
+      VWG_FLEET_PROXY_CA_SHA256: "${VWG_FLEET_PROXY_CA_SHA256:-0000000000000000000000000000000000000000000000000000000000000000}"
+      VWG_FLEET_PROXY_CA_SUBJECT: "${VWG_FLEET_PROXY_CA_SUBJECT:-VehicleWatch example proxy CA}"
+      VWG_FLEET_VIN: "${VWG_FLEET_VIN:-}"
+      VWG_FLEET_VIN_SUFFIX: "${VWG_FLEET_VIN_SUFFIX:-}"
+      VWG_FLEET_CLIENT_ID: "${VWG_FLEET_CLIENT_ID:-}"
+      VWG_FLEET_SEED_FILE: "/run/secrets/fleet_seed.json"
+      VWG_FLEET_TOKEN_STORE: "/data/fleet-tokens.json"
+      VWG_FLEET_STATUS_TTL_SECONDS: "${VWG_FLEET_STATUS_TTL_SECONDS:-30}"
+      VWG_FLEET_TIMEOUT_SECONDS: "${VWG_FLEET_TIMEOUT_SECONDS:-20}"
+      VWG_FLEET_WAKE_WAIT_SECONDS: "${VWG_FLEET_WAKE_WAIT_SECONDS:-25}"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"

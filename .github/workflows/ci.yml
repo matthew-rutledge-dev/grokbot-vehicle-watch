@@ -36,6 +36,8 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Placeholder hygiene scan
+        env:
+          PLACEHOLDER_PRIVATE_TERMS: ${{ secrets.PLACEHOLDER_PRIVATE_TERMS }}
         run: bash scripts/placeholder-scan.sh
 
       - name: Configure stable signing
@@ -100,3 +102,27 @@ jobs:
       - name: Remove signing keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/vehiclewatch.jks"
+
+  gateway:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Placeholder hygiene scan
+        env:
+          PLACEHOLDER_PRIVATE_TERMS: ${{ secrets.PLACEHOLDER_PRIVATE_TERMS }}
+        run: bash scripts/placeholder-scan.sh
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install gateway test dependencies
+        working-directory: gateway
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Gateway unit tests
+        working-directory: gateway
+        run: python -m pytest -q

@@ -1,0 +1,2 @@
+# Runtime dependency, pinned to the version installed by the Dockerfile.
+cryptography==44.0.0
