@@ -91,6 +91,18 @@ jobs:
       - name: Assemble release APK
         run: ./gradlew assembleRelease --stacktrace
 
+      - name: Verify operational logs in release APK
+        run: |
+          set -euo pipefail
+          # The script skips the dex call check if dexdump is unavailable.
+          BUILD_TOOLS="${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools/37.0.0"
+          if [ ! -x "$BUILD_TOOLS/dexdump" ]; then
+            echo "::error::dexdump not found in $BUILD_TOOLS"
+            exit 1
+          fi
+          export PATH="$BUILD_TOOLS:$PATH"
+          bash scripts/check-release-logs.sh app/build/outputs/apk/release/app-release.apk
+
       - name: Upload release APK artifact
         uses: actions/upload-artifact@v4
         with:
