@@ -305,11 +305,13 @@ Vehicle commands are signed by the local Tesla command proxy. Status is a short-
 | Condition | HTTP status | Error |
 |---|---|---|
 | Vehicle offline or asleep, or Fleet HTTP 408 | 409 | `vehicle_asleep` |
-| Car refused the command, for example `door_open` | 409 | `vehicle_refused` |
+| Car refused the command, for example `door_open` or `climate_off` | 409 | `vehicle_refused` |
 | Cached location missing for HomeLink | 409 | `homelink_unavailable` |
 | Cached location missing for windows | 409 | `windows_unavailable` |
 | Virtual key not paired | 409 | `key_not_paired` |
 | Other Fleet or proxy failure | 502 | `upstream_error` |
+
+`steering_wheel_heat_on` and `seat_heat_driver` (levels `1`–`3`) require cabin climate to be on. When climate is off, the gateway returns `409 vehicle_refused` with `reason` `"climate_off"` and `message` `"Car refused: climate_off"` rather than auto-starting climate. Turning them off (`steering_wheel_heat_off`, `seat_heat_driver` level `0`) does not require climate to be on.
 
 `pet_mode_on`, `pet_mode_off`, `bioweapon_mode_on`, and `bioweapon_mode_off` use the same signing, rate limits, idempotency, `allow_wake`, and success response as the other commands. When the Home Assistant backend is selected, those four actions return `409 pet_mode_unavailable` or `409 bioweapon_mode_unavailable` because that backend does not expose them.
 
