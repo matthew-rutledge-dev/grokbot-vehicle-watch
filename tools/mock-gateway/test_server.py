@@ -864,3 +864,21 @@ def test_fleet_error_toggles(gateway) -> None:
     status, payload, _ = client.request(
         "POST", "/v1/commands/flash_lights", body=command_body(key="upstream-1"), sign=True)
     assert status == 502 and payload["error"] == "upstream_error"
+
+
+def test_fleet_climate_off_refusal_toggle(gateway) -> None:
+    _, client, clock = gateway
+    enroll_ok(client)
+    status, toggled, _ = _admin_fleet(client, {"vehicle_refused": True, "reason": "climate_off"})
+    assert status == 200 and toggled["vehicle_refused"] is True
+    status, payload, _ = client.request(
+        "POST", "/v1/commands/steering_wheel_heat_on", body=command_body(key="wheel-clim-off"), sign=True)
+    assert status == 409 and payload["error"] == "vehicle_refused"
+    assert payload["reason"] == "climate_off"
+    assert payload["message"] == "Car refused: climate_off"
+    clock.advance(6)
+    status, payload, _ = client.request(
+        "POST", "/v1/commands/seat_heat_driver",
+        body=additional_body("seat_heat_driver", "seat-clim-off", level=2), sign=True)
+    assert status == 409 and payload["error"] == "vehicle_refused"
+    assert payload["reason"] == "climate_off"
