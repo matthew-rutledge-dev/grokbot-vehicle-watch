@@ -68,6 +68,10 @@ COMMAND_ALLOWLIST = frozenset(
         "seat_heat_driver",
         "steering_wheel_heat_on",
         "steering_wheel_heat_off",
+        "pet_mode_on",
+        "pet_mode_off",
+        "bioweapon_mode_on",
+        "bioweapon_mode_off",
     }
 )
 
@@ -233,6 +237,11 @@ class VehicleState:
     frunk_available: bool = True
     controls: dict = field(default_factory=dict)
     unavailable_controls: set = field(default_factory=set)
+    vehicle_refused: bool = False
+    refused_reason: str = "door_open"
+    key_not_paired: bool = False
+    location_available: bool = True
+    upstream_error: bool = False
     cabin_setpoint_c: float = TEMP_C_DEFAULT
 
 
@@ -605,6 +614,20 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                 return
 
             vehicle = state.vehicle
+            if vehicle.upstream_error:
+                self._send_error_json(502, "upstream_error", "Vehicle command failed.", request_id)
+                return
+            if vehicle.key_not_paired:
+                self._send_error_json(409, "key_not_paired", "Virtual key is not paired.", request_id)
+                return
+            if vehicle.vehicle_refused:
+                reason = vehicle.refused_reason or "no reason given"
+                self._send_error_json(409, "vehicle_refused", "Car refused: " + reason, request_id, reason=reason)
+                return
+            if action in ("garage_homelink", "windows_vent", "windows_close") and not vehicle.location_available:
+                code = "homelink_unavailable" if action == "garage_homelink" else "windows_unavailable"
+                self._send_error_json(409, code, "Vehicle location is unavailable.", request_id)
+                return
             woke_car = False
             if vehicle.asleep:
                 if not allow_wake:
@@ -643,6 +666,13 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                         request_id,
                     )
                     return
+            elif action in ("pet_mode_on", "pet_mode_off", "bioweapon_mode_on", "bioweapon_mode_off"):
+                family = "pet_mode" if action.startswith("pet_mode") else "bioweapon_mode"
+                label = "Pet Mode" if family == "pet_mode" else "Bioweapon Defense Mode"
+                if family in vehicle.unavailable_controls:
+                    self._send_error_json(409, family + "_unavailable", label + " is unavailable.", request_id)
+                    return
+                vehicle.controls[action] = action.endswith("_on")
             elif action == "frunk_open":
                 if not vehicle.frunk_available:
                     self._send_error_json(409, "frunk_unavailable", "Frunk is unavailable.", request_id)
@@ -737,6 +767,27 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                     state.vehicle.unavailable_controls.discard(family)
                 self._send_json(200, {"ok": True, "family": family, "available": not unavailable}, request_id)
                 return
+            if path == "/admin/fleet" and self.command == "POST":
+                vehicle = state.vehicle
+                if "vehicle_refused" in payload:
+                    vehicle.vehicle_refused = bool(payload["vehicle_refused"])
+                if "reason" in payload and isinstance(payload["reason"], str):
+                    vehicle.refused_reason = payload["reason"][:120]
+                if "key_not_paired" in payload:
+                    vehicle.key_not_paired = bool(payload["key_not_paired"])
+                if "location_available" in payload:
+                    vehicle.location_available = bool(payload["location_available"])
+                if "upstream_error" in payload:
+                    vehicle.upstream_error = bool(payload["upstream_error"])
+                self._send_json(200, {
+                    "ok": True,
+                    "vehicle_refused": vehicle.vehicle_refused,
+                    "reason": vehicle.refused_reason,
+                    "key_not_paired": vehicle.key_not_paired,
+                    "location_available": vehicle.location_available,
+                    "upstream_error": vehicle.upstream_error,
+                }, request_id)
+                return
             if path == "/admin/revoke" and self.command == "POST":
                 device_id = str(payload.get("device_id") or "")
                 device = state.devices.get(device_id)
@@ -776,6 +827,7 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
         message: str,
         request_id: str,
         extra_headers: dict[str, str] | None = None,
+        reason: str | None = None,
     ) -> None:
         payload: dict[str, Any] = {
             "ok": False,
@@ -783,6 +835,8 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
             "message": message,
             "request_id": request_id,
         }
+        if reason:
+            payload["reason"] = reason
         if code == "timestamp_skew":
             payload["server_time"] = utc_now_iso(self.server.state.now())
         self._send_json(status, payload, request_id, extra_headers=extra_headers)

@@ -39,6 +39,8 @@ The watch client keys off the `error` string. HTTP status is informational.
 | `seat_heat_unavailable` | 409 | Driver seat heater control is missing, `unavailable`, or has no usable state; no command is sent |
 | `steering_wheel_heat_unavailable` | 409 | Steering wheel heater control is missing, `unavailable`, or has no usable state; no command is sent |
 | `invalid_request` | 400 | Missing or invalid command parameter (for example, `seat_heat_driver` `level` outside `0..3`) |
+| `vehicle_refused` | 409 | The vehicle refused the command. `message` is `Car refused: <reason>`, and `reason` repeats the car's reason, for example `door_open` |
+| `key_not_paired` | 409 | The Fleet virtual key is not paired with the vehicle |
 | `upstream_error` | 502 | Gateway or vehicle upstream failure |
 
 `timestamp_skew` responses include `server_time` (ISO-8601 UTC) so the client can refresh its clock offset. Every response should include an HTTP `Date` header.
@@ -197,6 +199,10 @@ Signed. `{action}` must be one of:
 - `seat_heat_driver`
 - `steering_wheel_heat_on`
 - `steering_wheel_heat_off`
+- `pet_mode_on` (Fleet `set_climate_keeper_mode` 2, dog / pet mode)
+- `pet_mode_off` (Fleet `set_climate_keeper_mode` 0)
+- `bioweapon_mode_on` (Fleet `set_bioweapon_mode` on)
+- `bioweapon_mode_off` (Fleet `set_bioweapon_mode` off)
 
 Any other action returns `403` with `command_not_allowed`.
 
@@ -269,6 +275,43 @@ The following commands use the same signing, rate limits, idempotency, `allow_wa
 - Home Assistant reports a button as `unknown` until it has been pressed. For `flash_lights` and `honk_horn`, the gateway therefore allows a button whose state is `unknown`; `unavailable` buttons still return 409.
 - If the vehicle is asleep and `allow_wake` is `false`, these commands return `409 vehicle_asleep`.
 - A Home Assistant or vehicle error returns `502 upstream_error`.
+
+
+
+### Fleet backend
+
+The gateway backend defaults to the Tesla Fleet API. Home Assistant remains available only when `VWG_BACKEND=homeassistant`. The watch wire API, request signing, idempotency, rate limits, `allow_wake`, and audit log are unchanged.
+
+Vehicle commands are signed by the local Tesla command proxy. Status is a short-lived cache of Fleet `vehicle_data`. A status glance reads the vehicle list for connectivity and requests `vehicle_data` only while the car is already online, so it never wakes the car.
+
+| Action | Fleet command |
+|---|---|
+| `lock` / `unlock` | `door_lock` / `door_unlock` |
+| `climate_on` / `climate_off` | `auto_conditioning_start` / `auto_conditioning_stop` |
+| `defrost_on` / `defrost_off` | `set_preconditioning_max` on / off |
+| `trunk_toggle` | `actuate_trunk` rear |
+| `frunk_open` | `actuate_trunk` front; skipped when cached state says the frunk is already open |
+| `garage_homelink` | `trigger_homelink` with the cached latitude and longitude |
+| `flash_lights` / `honk_horn` | `flash_lights` / `honk_horn` |
+| `charge_port_open` / `charge_port_close` | `charge_port_door_open` / `charge_port_door_close` |
+| `charge_start` / `charge_stop` | `charge_start` / `charge_stop` |
+| `sentry_on` / `sentry_off` | `set_sentry_mode` |
+| `windows_vent` / `windows_close` | `window_control` vent / close with cached latitude and longitude |
+| `seat_heat_driver` | `remote_seat_heater_request` heater 0, level 0–3 |
+| `steering_wheel_heat_on` / `steering_wheel_heat_off` | `remote_steering_wheel_heater_request` |
+| `pet_mode_on` / `pet_mode_off` | `set_climate_keeper_mode` 2 / 0 |
+| `bioweapon_mode_on` / `bioweapon_mode_off` | `set_bioweapon_mode` with `manual_override: true` |
+
+| Condition | HTTP status | Error |
+|---|---|---|
+| Vehicle offline or asleep, or Fleet HTTP 408 | 409 | `vehicle_asleep` |
+| Car refused the command, for example `door_open` | 409 | `vehicle_refused` |
+| Cached location missing for HomeLink | 409 | `homelink_unavailable` |
+| Cached location missing for windows | 409 | `windows_unavailable` |
+| Virtual key not paired | 409 | `key_not_paired` |
+| Other Fleet or proxy failure | 502 | `upstream_error` |
+
+`pet_mode_on`, `pet_mode_off`, `bioweapon_mode_on`, and `bioweapon_mode_off` use the same signing, rate limits, idempotency, `allow_wake`, and success response as the other commands. When the Home Assistant backend is selected, those four actions return `409 pet_mode_unavailable` or `409 bioweapon_mode_unavailable` because that backend does not expose them.
 
 ## Revocation
 
