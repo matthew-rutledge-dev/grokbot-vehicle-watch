@@ -105,3 +105,19 @@ Pair the watch with `adb pair` / `adb connect` as described in [docs/SIDELOAD.md
 ### Self-hosted gateway
 
 After the mock path works, enroll the watch against your own gateway at `https://watch-gateway.example.com` using a freshly issued pairing code. See [docs/API_CONTRACT.md](../../docs/API_CONTRACT.md) for the normative request and response shapes.
+
+
+## Fleet error toggles
+
+`POST /admin/fleet` sets simulated Fleet outcomes. Loopback only.
+
+```json
+{"vehicle_refused": true, "reason": "door_open"}
+```
+
+- `vehicle_refused: true` makes commands return `409 vehicle_refused`. `message` is `Car refused: <reason>` and `reason` repeats the reason.
+- `key_not_paired: true` returns `409 key_not_paired`.
+- `location_available: false` returns `409 homelink_unavailable` for `garage_homelink` and `409 windows_unavailable` for `windows_vent` and `windows_close`.
+- `upstream_error: true` returns `502 upstream_error`.
+
+`pet_mode_on`, `pet_mode_off`, `bioweapon_mode_on`, and `bioweapon_mode_off` are on the command allowlist.

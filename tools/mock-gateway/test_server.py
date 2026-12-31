@@ -817,3 +817,50 @@ def test_additional_controls_auth_sleep_and_unknown_action(gateway) -> None:
         "POST", "/v1/commands/seat_heat_passenger",
         body=additional_body("seat_heat_passenger", "additional-unknown"), sign=True)
     assert status == 403 and payload["error"] == "command_not_allowed"
+
+
+def _admin_fleet(client, payload):
+    return client.request("POST", "/admin/fleet", body=json.dumps(payload).encode())
+
+
+@pytest.mark.parametrize("action", ["pet_mode_on", "pet_mode_off", "bioweapon_mode_on", "bioweapon_mode_off"])
+def test_pet_and_bioweapon_commands(gateway, action) -> None:
+    _, client, _ = gateway
+    enroll_ok(client)
+    status, payload, _ = client.request(
+        "POST", "/v1/commands/" + action, body=command_body(key="mode-" + action), sign=True)
+    assert status == 200 and payload["ok"] is True and payload["action"] == action
+
+
+def test_fleet_error_toggles(gateway) -> None:
+    _, client, clock = gateway
+    enroll_ok(client)
+    status, toggled, _ = _admin_fleet(client, {"vehicle_refused": True, "reason": "door_open"})
+    assert status == 200 and toggled["vehicle_refused"] is True
+    status, payload, _ = client.request(
+        "POST", "/v1/commands/climate_on", body=command_body(key="refused-1"), sign=True)
+    assert status == 409 and payload["error"] == "vehicle_refused"
+    assert "door_open" in payload["message"]
+    assert payload["reason"] == "door_open"
+
+    _admin_fleet(client, {"vehicle_refused": False, "key_not_paired": True})
+    clock.advance(6)
+    status, payload, _ = client.request(
+        "POST", "/v1/commands/lock", body=command_body(key="unpaired-1"), sign=True)
+    assert status == 409 and payload["error"] == "key_not_paired"
+
+    _admin_fleet(client, {"key_not_paired": False, "location_available": False})
+    clock.advance(6)
+    status, payload, _ = client.request(
+        "POST", "/v1/commands/garage_homelink", body=command_body(key="loc-home"), sign=True)
+    assert status == 409 and payload["error"] == "homelink_unavailable"
+    clock.advance(6)
+    status, payload, _ = client.request(
+        "POST", "/v1/commands/windows_vent", body=command_body(key="loc-win"), sign=True)
+    assert status == 409 and payload["error"] == "windows_unavailable"
+
+    _admin_fleet(client, {"location_available": True, "upstream_error": True})
+    clock.advance(6)
+    status, payload, _ = client.request(
+        "POST", "/v1/commands/flash_lights", body=command_body(key="upstream-1"), sign=True)
+    assert status == 502 and payload["error"] == "upstream_error"
