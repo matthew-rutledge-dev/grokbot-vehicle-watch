@@ -38,10 +38,74 @@ if git grep -n -I -E 'https://[A-Za-z0-9.-]+' -- \
     | grep -v 'https://github.com' \
     | grep -v 'https://services.gradle.org' \
     | grep -v 'https://schemas.android.com' \
-    >/tmp/placeholder-scan-urls.out; then
+    | python3 -c '
+import re, sys
+allowed = {
+    "https://fleet-auth.prd.vn.cloud.tesla.com",
+    "https://fleet-api.prd.na.vn.cloud.tesla.com",
+    "https://fleet-api.prd.eu.vn.cloud.tesla.com",
+    "https://127.0.0.1",
+    "https://tesla-proxy.example.com",
+}
+found = False
+for line in sys.stdin:
+    urls = re.findall(r"https://[A-Za-z0-9.-]+", line)
+    if line.startswith("gateway/") and urls and all(u in allowed for u in urls):
+        continue
+    sys.stdout.write(line)
+    found = True
+sys.exit(0 if found else 1)
+' >/tmp/placeholder-scan-urls.out; then
   echo "Placeholder scan failed (non-example https URL):"
   cat /tmp/placeholder-scan-urls.out
   fail=1
+fi
+
+
+# Additional deployment-specific checks for the published gateway.
+gscan() {
+  local label="$1"
+  local pattern="$2"
+  if git grep -n -I -i -E "$pattern" -- gateway ':!gateway/.gitignore' >/tmp/placeholder-scan-gateway.out 2>/dev/null; then
+    echo "Placeholder scan failed ($label):"
+    cat /tmp/placeholder-scan-gateway.out
+    fail=1
+  fi
+}
+gscan "gateway private host" 'cdccentral|cdclocal|servergen[0-9]|[a-z0-9][.]local([:/]|$)'
+gscan "gateway LAN address" '192[.]168[.]'
+gscan "gateway private path" '/opt/sites|/opt/tesla-proxy|/root(/|$)|/home/[A-Za-z0-9_-]+'
+gscan "gateway vault reference" 'vault'
+gscan "gateway CA or key material" '-----BEGIN '
+
+if git grep -n -I -o -E '(dev|req)_[0-9a-f]{16}' -- gateway | grep -v -E ':(dev|req)_0{16}$' >/tmp/placeholder-scan-ids.out; then
+  echo "Placeholder scan failed (gateway device or request id):"
+  cat /tmp/placeholder-scan-ids.out
+  fail=1
+fi
+
+gateway_files=$(git ls-files -- gateway)
+if printf '%s
+' "$gateway_files" >/tmp/placeholder-scan-all-files.out; then :; fi
+if grep -E -e '^gateway/(data|secrets)/' -e '^gateway/(docker-compose|compose)([.]override)?[.]yml$' -e '^gateway/[.]env($|[.])' -e '[.](jsonl|crt|cer|pem|key|p12|pfx|sqlite|sqlite3|db|token)$' -e '(fleet_seed|fleet-tokens|ha_token)' /tmp/placeholder-scan-all-files.out | grep -v -x -F 'gateway/.env.example' >/tmp/placeholder-scan-files.out; then
+  echo "Placeholder scan failed (gateway runtime or secret file):"
+  cat /tmp/placeholder-scan-files.out
+  fail=1
+fi
+
+
+# Check each URL in gateway files individually. These are public Tesla API
+# endpoints, loopback addresses, and documented example hosts.
+gateway_urls=$(git grep -n -I -o -E 'https?://[A-Za-z0-9.-]+' -- gateway ':!scripts/placeholder-scan.sh' || true)
+if [ -n "$gateway_urls" ]; then
+  unexpected=$(printf '%s
+' "$gateway_urls" | grep -v -E '[:]https?://(127[.]0[.]0[.]1|localhost|github[.]com|([a-z0-9-]+[.])*example[.]com|fleet-auth[.]prd[.]vn[.]cloud[.]tesla[.]com|fleet-api[.]prd[.](na|eu)[.]vn[.]cloud[.]tesla[.]com)$' || true)
+  if [ -n "$unexpected" ]; then
+    echo "Placeholder scan failed (unexpected gateway URL):"
+    printf '%s
+' "$unexpected"
+    fail=1
+  fi
 fi
 
 if [[ "$fail" -ne 0 ]]; then
